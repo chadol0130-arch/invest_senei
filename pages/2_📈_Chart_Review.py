@@ -1,0 +1,156 @@
+"""Page 2 — 차트 선별 (일/주봉 캔들 + 이동평균 + Minervini 추세템플릿)."""
+from __future__ import annotations
+
+import datetime as dt
+
+import streamlit as st
+
+import config
+from core import charts, performance, prices
+from core.db import engine, repo
+from core.tickers import normalize
+from core.uiutil import DECISION_LABEL, session_selector
+
+st.set_page_config(page_title="차트 선별", page_icon="📈", layout="wide")
+engine.init_db()
+
+st.title("📈 차트 선별")
+
+session = session_selector()
+if session is None:
+    st.warning("먼저 **📥 Universe Upload** 에서 종목을 업로드하세요.")
+    st.stop()
+
+candidates = repo.list_candidates(session["id"])
+if not candidates:
+    st.warning("이 세션에는 후보 종목이 없습니다.")
+    st.stop()
+
+
+@st.cache_data(show_spinner="가격 불러오는 중…")
+def load_daily(security_id: int, code: str, day: str):
+    return prices.get_or_fetch(security_id, normalize(code))
+
+
+@st.cache_data(show_spinner=False)
+def load_rs(session_id: int, day: str) -> dict:
+    return performance.universe_rs_percentiles(session_id)
+
+
+# --- 종목 선택 ---------------------------------------------------------------
+idx_key = f"chart_idx_{session['id']}"
+st.session_state.setdefault(idx_key, 0)
+st.session_state[idx_key] = min(st.session_state[idx_key], len(candidates) - 1)
+
+labels = [
+    f'{c["code"]} · {c["name"]}  [{DECISION_LABEL[c["decision"]]}]' for c in candidates
+]
+sel = st.selectbox(
+    "종목", range(len(candidates)),
+    format_func=lambda i: labels[i], index=st.session_state[idx_key],
+)
+st.session_state[idx_key] = sel
+cand = candidates[sel]
+
+# --- 컨트롤 ------------------------------------------------------------------
+TIMEFRAMES = ["주봉+월봉", "일봉", "주봉", "월봉"]
+_MA_DEFAULTS = {
+    "일봉": config.DAILY_MA_WINDOWS,
+    "주봉": config.WEEKLY_MA_WINDOWS,
+    "월봉": config.MONTHLY_MA_WINDOWS,
+}
+
+c1, c2 = st.columns([1.4, 1])
+timeframe = c1.radio("주기", TIMEFRAMES, horizontal=True)
+months = c2.slider("기간(개월)", config.MIN_LOOKBACK_MONTHS, config.MAX_LOOKBACK_MONTHS,
+                   config.DEFAULT_LOOKBACK_MONTHS)
+
+# --- 데이터 로드 -------------------------------------------------------------
+try:
+    daily = load_daily(cand["security_id"], cand["code"], dt.date.today().isoformat())
+except Exception as e:  # noqa: BLE001
+    st.error(f"가격 데이터를 불러오지 못했습니다: {e}")
+    st.stop()
+
+if daily is None or daily.empty:
+    st.warning("캐시된 가격이 없습니다. Universe Upload에서 다시 수집해 보세요.")
+    st.stop()
+
+
+def _frame_for(tf: str):
+    if tf == "주봉":
+        return prices.to_weekly(daily)
+    if tf == "월봉":
+        return prices.to_monthly(daily)
+    return daily
+
+
+def _render_chart(tf: str, ma_windows):
+    frame = prices.slice_lookback(_frame_for(tf), months)
+    fig = charts.build_candlestick_figure(
+        frame, title=f'{cand["code"]} · {cand["name"]} ({tf})',
+        ma_windows=ma_windows, daily=(tf == "일봉"),
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+
+if timeframe == "주봉+월봉":
+    for tf in ("주봉", "월봉"):
+        _render_chart(tf, list(_MA_DEFAULTS[tf]))
+else:
+    default_ma = list(_MA_DEFAULTS[timeframe])
+    ma_windows = st.multiselect("이동평균", default_ma, default=default_ma)
+    _render_chart(timeframe, ma_windows)
+
+# --- Minervini 추세템플릿 (일봉 기준) ----------------------------------------
+rs_map = load_rs(session["id"], dt.date.today().isoformat())
+rs_score = rs_map.get(cand["security_id"])
+tt = charts.trend_template_check(daily, rs_score=rs_score)
+badge = "✅ 통과" if tt["passed"] else "❌ 미통과"
+st.subheader(f"Minervini 추세템플릿: {badge}  ({tt['n_pass']}/{tt['n_total']})")
+cols = st.columns(2)
+for i, cr in enumerate(tt["criteria"]):
+    mark = "✅" if cr["passed"] else ("➖" if cr["passed"] is None else "❌")
+    detail = f"  ·  {cr['detail']}" if cr.get("detail") else ""
+    cols[i % 2].markdown(f"{mark} {cr['label']}{detail}")
+st.caption("RS(상대강도)는 업로드한 유니버스 내 12개월 수익률 백분위로 근사한 값입니다 (IBD 정식 RS 아님).")
+
+# --- 선별 결정 ---------------------------------------------------------------
+st.divider()
+anchor = cand.get("price_at_screening")
+if anchor is not None:
+    st.caption(f'선별일 종가(기준): {anchor:,.2f}  ·  실제일: {cand.get("price_date_actual")}')
+
+
+def _decide_and_next(decision: str) -> None:
+    repo.set_decision(cand["candidate_id"], decision)
+    st.toast(f'{cand["code"]} → {DECISION_LABEL[decision]}', icon="✅")
+    st.session_state[idx_key] = (sel + 1) % len(candidates)
+    st.rerun()
+
+
+# 원클릭 결정 (기록 후 자동으로 다음 종목)
+q1, q2, q3 = st.columns(3)
+if q1.button("🟢 선택 → 다음", type="primary", use_container_width=True):
+    _decide_and_next("selected")
+if q2.button("🔴 선택안함 → 다음", use_container_width=True):
+    _decide_and_next("passed")
+if q3.button("🟡 관찰 → 다음", use_container_width=True):
+    _decide_and_next("watch")
+
+# 세밀 조정용 (현재 값 변경만, 이동 없음)
+with st.expander("결정 직접 수정"):
+    decisions = ["selected", "watch", "passed", "undecided"]
+    cur_idx = decisions.index(cand["decision"]) if cand["decision"] in decisions else 3
+    new_dec = st.radio(
+        "결정", decisions, index=cur_idx, horizontal=True,
+        format_func=lambda d: DECISION_LABEL[d], key=f"dec_{cand['candidate_id']}",
+    )
+    if st.button("💾 저장 (이동 없음)"):
+        repo.set_decision(cand["candidate_id"], new_dec)
+        st.toast(f'{cand["code"]} → {DECISION_LABEL[new_dec]}', icon="✅")
+        st.rerun()
+
+# 진행 현황
+done = sum(1 for c in candidates if c["decision"] != "undecided")
+st.progress(done / len(candidates), text=f"선별 진행 {done}/{len(candidates)}")
