@@ -6,7 +6,7 @@ import datetime as dt
 import streamlit as st
 
 import config
-from core import charts, performance, prices
+from core import charts, performance, prices, screening
 from core.db import engine, repo
 from core.tickers import normalize
 from core.uiutil import DECISION_LABEL, session_selector
@@ -53,7 +53,7 @@ st.session_state[idx_key] = sel
 cand = candidates[sel]
 
 # --- 컨트롤 ------------------------------------------------------------------
-TIMEFRAMES = ["주봉+월봉", "일봉", "주봉", "월봉"]
+TIMEFRAMES = ["주봉+일봉", "일봉", "주봉", "월봉"]
 _MA_DEFAULTS = {
     "일봉": config.DAILY_MA_WINDOWS,
     "주봉": config.WEEKLY_MA_WINDOWS,
@@ -94,29 +94,18 @@ def _render_chart(tf: str, ma_windows):
     st.plotly_chart(fig, use_container_width=True)
 
 
-if timeframe == "주봉+월봉":
-    for tf in ("주봉", "월봉"):
-        _render_chart(tf, list(_MA_DEFAULTS[tf]))
+if timeframe == "주봉+일봉":
+    # 두 차트를 양옆으로 나란히 배치 (좌: 주봉, 우: 일봉)
+    ccols = st.columns(2)
+    for col, tf in zip(ccols, ("주봉", "일봉")):
+        with col:
+            _render_chart(tf, list(_MA_DEFAULTS[tf]))
 else:
     default_ma = list(_MA_DEFAULTS[timeframe])
     ma_windows = st.multiselect("이동평균", default_ma, default=default_ma)
     _render_chart(timeframe, ma_windows)
 
-# --- Minervini 추세템플릿 (일봉 기준) ----------------------------------------
-rs_map = load_rs(session["id"], dt.date.today().isoformat())
-rs_score = rs_map.get(cand["security_id"])
-tt = charts.trend_template_check(daily, rs_score=rs_score)
-badge = "✅ 통과" if tt["passed"] else "❌ 미통과"
-st.subheader(f"Minervini 추세템플릿: {badge}  ({tt['n_pass']}/{tt['n_total']})")
-cols = st.columns(2)
-for i, cr in enumerate(tt["criteria"]):
-    mark = "✅" if cr["passed"] else ("➖" if cr["passed"] is None else "❌")
-    detail = f"  ·  {cr['detail']}" if cr.get("detail") else ""
-    cols[i % 2].markdown(f"{mark} {cr['label']}{detail}")
-st.caption("RS(상대강도)는 업로드한 유니버스 내 12개월 수익률 백분위로 근사한 값입니다 (IBD 정식 RS 아님).")
-
-# --- 선별 결정 ---------------------------------------------------------------
-st.divider()
+# --- 선별 결정 (차트 바로 아래) ----------------------------------------------
 anchor = cand.get("price_at_screening")
 if anchor is not None:
     st.caption(f'선별일 종가(기준): {anchor:,.2f}  ·  실제일: {cand.get("price_date_actual")}')
@@ -151,6 +140,33 @@ with st.expander("결정 직접 수정"):
         st.toast(f'{cand["code"]} → {DECISION_LABEL[new_dec]}', icon="✅")
         st.rerun()
 
-# 진행 현황
+st.divider()
+
+# --- Minervini 추세템플릿 (일봉 기준) ----------------------------------------
+rs_map = load_rs(session["id"], dt.date.today().isoformat())
+rs_score = rs_map.get(cand["security_id"])
+tt = charts.trend_template_check(daily, rs_score=rs_score)
+badge = "✅ 통과" if tt["passed"] else "❌ 미통과"
+st.subheader(f"Minervini 추세템플릿: {badge}  ({tt['n_pass']}/{tt['n_total']})")
+cols = st.columns(2)
+for i, cr in enumerate(tt["criteria"]):
+    mark = "✅" if cr["passed"] else ("➖" if cr["passed"] is None else "❌")
+    detail = f"  ·  {cr['detail']}" if cr.get("detail") else ""
+    cols[i % 2].markdown(f"{mark} {cr['label']}{detail}")
+st.caption("RS(상대강도)는 업로드한 유니버스 내 12개월 수익률 백분위로 근사한 값입니다 (IBD 정식 RS 아님).")
+
+st.divider()
+
+# --- 진행 현황 + 안 고른 종목 모으기 -----------------------------------------
 done = sum(1 for c in candidates if c["decision"] != "undecided")
 st.progress(done / len(candidates), text=f"선별 진행 {done}/{len(candidates)}")
+
+n_undecided = sum(1 for c in candidates if c["decision"] == "undecided")
+if st.button(
+    f"🟡 안 고른 종목 모두 관찰로 저장  ({n_undecided}개 미정)",
+    use_container_width=True, disabled=n_undecided == 0,
+):
+    moved = screening.collect_unselected_as_watch(session["id"])
+    st.toast(f"{moved}개 종목을 관찰로 저장했습니다.", icon="🟡")
+    st.rerun()
+st.caption("아직 결정하지 않은(미정) 종목을 한 번에 '관찰'로 모아 둡니다. 🔴패스로 표시한 종목은 그대로 유지됩니다.")
