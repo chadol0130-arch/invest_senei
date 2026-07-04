@@ -170,6 +170,21 @@ principles = Table(
     Column("created_at", Text),
 )
 
+# --- AI agent analysis reports (Minervini / Buffett / ... personas) ----------
+agent_reports = Table(
+    "agent_reports",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("security_id", Integer, ForeignKey("securities.id"), nullable=False),
+    Column("session_id", Integer, ForeignKey("screening_sessions.id")),
+    Column("persona", Text, nullable=False),   # minervini / buffett / lynch / oneil
+    Column("model", Text),
+    Column("verdict", Text),                   # 매수적합 / 관망 / 회피
+    Column("confidence", Integer),             # 1-10
+    Column("report_md", Text),
+    Column("created_at", Text),
+)
+
 # --- performance snapshots (counterfactual + position marks) -----------------
 performance_snapshots = Table(
     "performance_snapshots",

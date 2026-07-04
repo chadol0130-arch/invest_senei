@@ -79,6 +79,18 @@ with cols[1]:
     else:
         st.caption("분석 기록 없음")
 
+    st.markdown("**🤖 에이전트 분석**")
+    agent_latest = repo.latest_agent_reports(cand["security_id"], session["id"])
+    if agent_latest:
+        from core.agents import PERSONAS
+        badge = {"매수적합": "🟢", "관망": "🟡", "회피": "🔴"}
+        for pk, r in agent_latest.items():
+            label = PERSONAS[pk].label if pk in PERSONAS else pk
+            st.write(f'· {label}: {badge.get(r["verdict"], "—")} '
+                     f'{r["verdict"] or "형식오류"} ({r["confidence"] or "—"}/10)')
+    else:
+        st.caption("보고서 없음 — **🤖 Agent Analysis** 에서 실행")
+
 # --- 원칙 체크리스트 (비차단 게이트) -----------------------------------------
 st.divider()
 st.markdown("**✅ 매매 원칙 체크리스트** — 지키고 있는지 점검 (강제 아님)")

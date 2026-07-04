@@ -58,14 +58,25 @@ def get_or_fetch(
     return repo.get_ohlcv(security_id, start.isoformat(), end.isoformat())
 
 
-def to_weekly(daily: pd.DataFrame) -> pd.DataFrame:
-    """Resample daily OHLCV to weekly candles (week ending Friday)."""
+_OHLCV_AGG = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
+
+
+def _resample(daily: pd.DataFrame, rule: str) -> pd.DataFrame:
     if daily is None or daily.empty:
         return pd.DataFrame()
-    agg = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
-    cols = [c for c in agg if c in daily.columns]
-    weekly = daily.resample("W-FRI").agg({c: agg[c] for c in cols})
-    return weekly.dropna(subset=["Close"])
+    cols = [c for c in _OHLCV_AGG if c in daily.columns]
+    out = daily.resample(rule).agg({c: _OHLCV_AGG[c] for c in cols})
+    return out.dropna(subset=["Close"])
+
+
+def to_weekly(daily: pd.DataFrame) -> pd.DataFrame:
+    """Resample daily OHLCV to weekly candles (week ending Friday)."""
+    return _resample(daily, "W-FRI")
+
+
+def to_monthly(daily: pd.DataFrame) -> pd.DataFrame:
+    """Resample daily OHLCV to monthly candles (calendar month end)."""
+    return _resample(daily, "ME")
 
 
 def slice_lookback(df: pd.DataFrame, months: int) -> pd.DataFrame:

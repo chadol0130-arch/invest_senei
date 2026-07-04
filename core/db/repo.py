@@ -15,6 +15,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .engine import get_engine
 from .schema import (
+    agent_reports,
     financials,
     macro_views,
     performance_snapshots,
@@ -754,6 +755,60 @@ def delete_principle(principle_id: int) -> None:
     eng = get_engine()
     with eng.begin() as conn:
         conn.execute(delete(principles).where(principles.c.id == principle_id))
+
+
+# =============================================================================
+# agent reports
+# =============================================================================
+def add_agent_report(
+    security_id: int,
+    session_id: int | None,
+    persona: str,
+    model: str | None,
+    verdict: str | None,
+    confidence: int | None,
+    report_md: str,
+) -> int:
+    eng = get_engine()
+    with eng.begin() as conn:
+        res = conn.execute(
+            sqlite_insert(agent_reports).values(
+                security_id=security_id, session_id=session_id, persona=persona,
+                model=model, verdict=verdict, confidence=confidence,
+                report_md=report_md, created_at=now_iso(),
+            )
+        )
+        return int(res.inserted_primary_key[0])
+
+
+def list_agent_reports(
+    security_id: int | None = None, session_id: int | None = None
+) -> list[dict]:
+    """Agent reports (newest first), optionally filtered, joined with security."""
+    eng = get_engine()
+    j = agent_reports.join(securities, agent_reports.c.security_id == securities.c.id)
+    q = select(
+        agent_reports.c.id, agent_reports.c.security_id, agent_reports.c.session_id,
+        agent_reports.c.persona, agent_reports.c.model, agent_reports.c.verdict,
+        agent_reports.c.confidence, agent_reports.c.report_md, agent_reports.c.created_at,
+        securities.c.code, securities.c.name,
+    ).select_from(j)
+    if security_id is not None:
+        q = q.where(agent_reports.c.security_id == security_id)
+    if session_id is not None:
+        q = q.where(agent_reports.c.session_id == session_id)
+    q = q.order_by(agent_reports.c.id.desc())
+    with eng.connect() as conn:
+        rows = conn.execute(q).fetchall()
+    return _rows_to_dicts(rows)
+
+
+def latest_agent_reports(security_id: int, session_id: int | None = None) -> dict[str, dict]:
+    """Most recent report per persona for a security."""
+    out: dict[str, dict] = {}
+    for r in list_agent_reports(security_id=security_id, session_id=session_id):
+        out.setdefault(r["persona"], r)  # rows are newest-first
+    return out
 
 
 # =============================================================================

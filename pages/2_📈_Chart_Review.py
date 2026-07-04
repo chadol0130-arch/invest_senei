@@ -53,13 +53,17 @@ st.session_state[idx_key] = sel
 cand = candidates[sel]
 
 # --- 컨트롤 ------------------------------------------------------------------
-c1, c2, c3 = st.columns([1, 1, 2])
-timeframe = c1.radio("주기", ["일봉", "주봉"], horizontal=True)
+TIMEFRAMES = ["주봉+월봉", "일봉", "주봉", "월봉"]
+_MA_DEFAULTS = {
+    "일봉": config.DAILY_MA_WINDOWS,
+    "주봉": config.WEEKLY_MA_WINDOWS,
+    "월봉": config.MONTHLY_MA_WINDOWS,
+}
+
+c1, c2 = st.columns([1.4, 1])
+timeframe = c1.radio("주기", TIMEFRAMES, horizontal=True)
 months = c2.slider("기간(개월)", config.MIN_LOOKBACK_MONTHS, config.MAX_LOOKBACK_MONTHS,
                    config.DEFAULT_LOOKBACK_MONTHS)
-is_daily = timeframe == "일봉"
-default_ma = list(config.DAILY_MA_WINDOWS if is_daily else config.WEEKLY_MA_WINDOWS)
-ma_windows = c3.multiselect("이동평균", default_ma, default=default_ma)
 
 # --- 데이터 로드 -------------------------------------------------------------
 try:
@@ -72,14 +76,31 @@ if daily is None or daily.empty:
     st.warning("캐시된 가격이 없습니다. Universe Upload에서 다시 수집해 보세요.")
     st.stop()
 
-frame = prices.to_weekly(daily) if not is_daily else daily
-frame = prices.slice_lookback(frame, months)
 
-fig = charts.build_candlestick_figure(
-    frame, title=f'{cand["code"]} · {cand["name"]} ({timeframe})',
-    ma_windows=ma_windows, daily=is_daily,
-)
-st.plotly_chart(fig, use_container_width=True)
+def _frame_for(tf: str):
+    if tf == "주봉":
+        return prices.to_weekly(daily)
+    if tf == "월봉":
+        return prices.to_monthly(daily)
+    return daily
+
+
+def _render_chart(tf: str, ma_windows):
+    frame = prices.slice_lookback(_frame_for(tf), months)
+    fig = charts.build_candlestick_figure(
+        frame, title=f'{cand["code"]} · {cand["name"]} ({tf})',
+        ma_windows=ma_windows, daily=(tf == "일봉"),
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+
+if timeframe == "주봉+월봉":
+    for tf in ("주봉", "월봉"):
+        _render_chart(tf, list(_MA_DEFAULTS[tf]))
+else:
+    default_ma = list(_MA_DEFAULTS[timeframe])
+    ma_windows = st.multiselect("이동평균", default_ma, default=default_ma)
+    _render_chart(timeframe, ma_windows)
 
 # --- Minervini 추세템플릿 (일봉 기준) ----------------------------------------
 rs_map = load_rs(session["id"], dt.date.today().isoformat())
@@ -100,18 +121,36 @@ anchor = cand.get("price_at_screening")
 if anchor is not None:
     st.caption(f'선별일 종가(기준): {anchor:,.2f}  ·  실제일: {cand.get("price_date_actual")}')
 
-decisions = ["selected", "watch", "passed", "undecided"]
-cur_idx = decisions.index(cand["decision"]) if cand["decision"] in decisions else 3
-d1, d2, d3 = st.columns([2, 1, 1])
-new_dec = d1.radio(
-    "결정", decisions, index=cur_idx, horizontal=True,
-    format_func=lambda d: DECISION_LABEL[d], key=f"dec_{cand['candidate_id']}",
-)
-if d2.button("💾 저장", use_container_width=True):
-    repo.set_decision(cand["candidate_id"], new_dec)
-    st.toast(f'{cand["code"]} → {DECISION_LABEL[new_dec]}', icon="✅")
-    st.rerun()
-if d3.button("저장 후 다음 ➡", type="primary", use_container_width=True):
-    repo.set_decision(cand["candidate_id"], new_dec)
+
+def _decide_and_next(decision: str) -> None:
+    repo.set_decision(cand["candidate_id"], decision)
+    st.toast(f'{cand["code"]} → {DECISION_LABEL[decision]}', icon="✅")
     st.session_state[idx_key] = (sel + 1) % len(candidates)
     st.rerun()
+
+
+# 원클릭 결정 (기록 후 자동으로 다음 종목)
+q1, q2, q3 = st.columns(3)
+if q1.button("🟢 선택 → 다음", type="primary", use_container_width=True):
+    _decide_and_next("selected")
+if q2.button("🔴 선택안함 → 다음", use_container_width=True):
+    _decide_and_next("passed")
+if q3.button("🟡 관찰 → 다음", use_container_width=True):
+    _decide_and_next("watch")
+
+# 세밀 조정용 (현재 값 변경만, 이동 없음)
+with st.expander("결정 직접 수정"):
+    decisions = ["selected", "watch", "passed", "undecided"]
+    cur_idx = decisions.index(cand["decision"]) if cand["decision"] in decisions else 3
+    new_dec = st.radio(
+        "결정", decisions, index=cur_idx, horizontal=True,
+        format_func=lambda d: DECISION_LABEL[d], key=f"dec_{cand['candidate_id']}",
+    )
+    if st.button("💾 저장 (이동 없음)"):
+        repo.set_decision(cand["candidate_id"], new_dec)
+        st.toast(f'{cand["code"]} → {DECISION_LABEL[new_dec]}', icon="✅")
+        st.rerun()
+
+# 진행 현황
+done = sum(1 for c in candidates if c["decision"] != "undecided")
+st.progress(done / len(candidates), text=f"선별 진행 {done}/{len(candidates)}")

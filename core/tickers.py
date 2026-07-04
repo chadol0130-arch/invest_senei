@@ -33,7 +33,7 @@ class TickerInfo:
 
 def detect_market(raw: str) -> Market:
     """6-digit (or shorter, zero-paddable) numeric code -> KR, else US."""
-    s = str(raw).strip().upper()
+    s = str(raw).strip().strip("'\"").strip().upper()
     if s.endswith(_KR_SUFFIXES):
         return Market.KR
     if _KR_CODE_RE.match(s):
@@ -43,7 +43,8 @@ def detect_market(raw: str) -> Market:
 
 def normalize(raw: str) -> TickerInfo:
     """Return canonical ticker info. Pure function — no network access."""
-    s = str(raw).strip()
+    # Strip whitespace plus Excel-guard apostrophes/quotes (HTS exports emit 'BDL)
+    s = str(raw).strip().strip("'\"").strip()
     upper = s.upper()
 
     # Already-suffixed Korean symbol (e.g. "005930.KS")

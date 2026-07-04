@@ -1,8 +1,8 @@
-"""Tests for daily->weekly resampling and lookback slicing."""
+"""Tests for daily->weekly/monthly resampling and lookback slicing."""
 import numpy as np
 import pandas as pd
 
-from core.prices import slice_lookback, to_weekly
+from core.prices import slice_lookback, to_monthly, to_weekly
 
 
 def _daily(n=260, end="2026-06-30"):
@@ -45,3 +45,20 @@ def test_slice_lookback_trims():
     six = slice_lookback(daily, 6)
     assert six.index.min() >= daily.index.max() - pd.DateOffset(months=6)
     assert len(six) < len(daily)
+
+
+def test_to_monthly_aggregates():
+    daily = _daily(n=520)  # ~2 years of business days
+    monthly = to_monthly(daily)
+    assert list(monthly.columns) == ["Open", "High", "Low", "Close", "Volume"]
+    # ~24 calendar months of bars
+    assert 22 <= len(monthly) <= 26
+    assert monthly["Close"].iloc[-1] == daily["Close"].iloc[-1]
+    assert (monthly["High"] >= monthly["Close"]).all()
+    assert (monthly["Low"] <= monthly["Close"]).all()
+    # monthly volume is a sum over ~20 trading days
+    assert monthly["Volume"].iloc[1] > 10_000_000.0
+
+
+def test_to_monthly_empty():
+    assert to_monthly(pd.DataFrame()).empty
