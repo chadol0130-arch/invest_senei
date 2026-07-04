@@ -24,6 +24,17 @@
 손익은 **수익률(%) 중심**으로 집계해 한·미 종목을 한 표에서 비교합니다(환율 환산 없음).
 
 ## 설치 & 실행 (로컬)
+
+### 윈도우 (가장 쉬운 방법)
+1. [python.org/downloads](https://www.python.org/downloads/)에서 Python 설치 — 설치 화면에서 **"Add python.exe to PATH" 체크 필수**
+2. 이 저장소를 받기 (아래 중 하나)
+   - Git 사용: `git clone https://github.com/chadol0130-arch/minervini_senei.git`
+   - 또는 GitHub에서 `Code → Download ZIP` 후 압축 해제
+3. 폴더 안의 **`start.bat` 더블클릭** — 패키지 설치와 실행이 자동으로 진행되고 브라우저가 열립니다
+
+이후에는 언제든 `start.bat`만 더블클릭하면 됩니다. 종료는 검은 창에서 `Ctrl+C` 또는 창 닫기.
+
+### macOS / Linux
 ```bash
 pip install -r requirements.txt
 
