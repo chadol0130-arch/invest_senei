@@ -48,7 +48,10 @@ def normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
         if key in _FIELD_MAP:
             rename[c] = _FIELD_MAP[key]
     df = df.rename(columns=rename)
-    # If both Close and Adj Close mapped to Close, keep the last (Adj Close) — fine.
+    # yfinance (auto_adjust=False) returns both "Adj Close" and "Close"; both map
+    # to "Close", producing duplicate columns. Keep the last (raw Close, matching
+    # the FDR primary provider) so each field stays a Series, not a 2-col frame.
+    df = df.loc[:, ~df.columns.duplicated(keep="last")]
     keep = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df.columns]
     if "Close" not in keep:
         return pd.DataFrame()
