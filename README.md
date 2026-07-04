@@ -34,6 +34,14 @@
 
 이후에는 언제든 `start.bat`만 더블클릭하면 됩니다. 종료는 검은 창에서 `Ctrl+C` 또는 창 닫기.
 
+### Claude Code로 조작하기 (선택, 권장)
+[claude.com/claude-code](https://claude.com/claude-code)에서 Claude Code를 설치하면:
+- 폴더 안의 **`claude-start.bat` 더블클릭** → 이 프로젝트를 이해한 Claude가 바로 뜹니다.
+  (또는 터미널에서 `cd 프로젝트폴더` 후 `claude` 입력 — 같은 것입니다)
+- "앱 실행해줘", "테스트 돌려줘", "버핏 에이전트 말투 바꿔줘" 처럼 말로 시키면 됩니다.
+  프로젝트 가이드(`CLAUDE.md`)가 들어 있어 Claude가 구조를 이미 알고 시작합니다.
+- 🤖 **AI 에이전트 분석의 LLM도 이 설치로 자동 연결**됩니다 (별도 API 키 불필요).
+
 ### macOS / Linux
 ```bash
 pip install -r requirements.txt
