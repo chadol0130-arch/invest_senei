@@ -1,4 +1,4 @@
-"""Central configuration for the minervibi_senei trading-journal app.
+"""Central configuration for the minervini_senei trading-journal app.
 
 All paths, cache TTLs, moving-average windows, trend-template parameters and
 feature flags live here so the rest of the codebase imports a single source of
@@ -19,9 +19,9 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
 # --- storage paths -----------------------------------------------------------
-DATA_DIR = Path(os.getenv("MINERVIBI_DATA_DIR", str(BASE_DIR / "data")))
+DATA_DIR = Path(os.getenv("MINERVINI_DATA_DIR", str(BASE_DIR / "data")))
 SAMPLES_DIR = DATA_DIR / "samples"
-DB_PATH = Path(os.getenv("MINERVIBI_DB_PATH", str(DATA_DIR / "journal.db")))
+DB_PATH = Path(os.getenv("MINERVINI_DB_PATH", str(DATA_DIR / "journal.db")))
 
 # --- price/fundamentals caching ---------------------------------------------
 # How much daily history to keep cached (~14 months covers 12-month charts plus

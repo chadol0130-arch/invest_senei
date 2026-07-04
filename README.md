@@ -1,4 +1,4 @@
-# minervibi_senei
+# minervini_senei
 
 개인 매매 의사결정 루프를 코드로 만든 **리서치 · 저널링 앱**입니다.
 

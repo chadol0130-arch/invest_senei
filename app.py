@@ -1,4 +1,4 @@
-"""minervibi senei — 매매 리서치·저널링 앱 (홈/대시보드).
+"""minervini senei — 매매 리서치·저널링 앱 (홈/대시보드).
 
 실행: ``streamlit run app.py``  (좌측 사이드바에서 단계별 페이지 이동)
 """
@@ -11,10 +11,10 @@ from core import learning
 from core.db import engine, repo
 from core.uiutil import DECISION_LABEL, fmt_pct
 
-st.set_page_config(page_title="minervibi senei", page_icon="📈", layout="wide")
+st.set_page_config(page_title="minervini senei", page_icon="📈", layout="wide")
 engine.init_db()  # ensure schema exists on first launch
 
-st.title("📈 minervibi senei")
+st.title("📈 minervini senei")
 st.caption("리서치 → 차트 선별 → 정성분석 → 매매기록 → 수익·기회비용 추적 → 다음 매매에 반영")
 
 session = repo.latest_session()
