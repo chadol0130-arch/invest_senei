@@ -11,7 +11,8 @@ import datetime as dt
 import pandas as pd
 import streamlit as st
 
-from core import ingest_trades, learning, trades
+import config
+from core import env_store, ingest_trades, learning, trades
 from core.db import engine, repo
 from core.uiutil import fmt_pct
 
@@ -166,3 +167,102 @@ if up is not None:
         if st.button("이 내용을 가져오기", type="primary"):
             st.session_state["trade_import_result"] = ingest_trades.import_trades(rows)
             st.rerun()
+
+# =============================================================================
+# 토스증권 연동 (읽기 전용)
+# =============================================================================
+st.divider()
+st.subheader("🔗 토스증권 연동 (읽기 전용)")
+st.caption("체결내역을 매매일지로 자동 기록하고 보유종목을 조회합니다. "
+           "**앱은 절대 주문을 내지 않습니다** (읽기 전용).")
+
+
+def _toss_client():
+    from core.brokers.toss import TossClient
+    return TossClient()
+
+
+def _toss_help():
+    st.info(
+        "연결이 안 되면 확인하세요:\n"
+        "- **Client ID / Client Secret** 값을 정확히(앞뒤 공백 없이) 입력했는지\n"
+        "- developers.tossinvest.com 콘솔에서 해당 앱이 **활성/승인** 상태인지\n"
+        "- 콘솔에 **IP 허용목록(allowlist)** 을 설정했다면 현재 접속 IP가 포함됐는지\n"
+        "- 잠시 후 재시도(요청이 몰리면 429). 위 빨간 메시지의 사유를 알려주시면 맞춰 도와드려요."
+    )
+
+
+with st.expander("① 키 설정 (Client ID / Client Secret)", expanded=not config.has_toss_keys()):
+    st.caption("developers.tossinvest.com 콘솔의 **Client ID / Client Secret**. **로컬 .env 에만** 저장되고 "
+               "화면·기록에 표시되지 않습니다.")
+    in_key = st.text_input("Client ID", type="password", value="", key="toss_key_in")
+    in_secret = st.text_input("Client Secret", type="password", value="", key="toss_secret_in")
+    if st.button("저장"):
+        if in_key:
+            env_store.set_env_var("TOSS_APP_KEY", in_key)
+        if in_secret:
+            env_store.set_env_var("TOSS_APP_SECRET", in_secret)
+        st.success("저장했습니다.")
+        st.rerun()
+    st.write("상태:", "🟢 설정됨" if config.has_toss_keys() else "⚪ 키 없음")
+
+if not config.has_toss_keys():
+    st.info("먼저 위 **① API 키 설정**에서 키를 저장하세요.")
+else:
+    if st.button("② 연결 테스트 · 계좌 불러오기"):
+        try:
+            st.session_state["toss_accounts"] = _toss_client().list_accounts()
+            st.success(f"{len(st.session_state['toss_accounts'])}개 계좌 확인")
+        except Exception as e:  # noqa: BLE001
+            st.error(f"연결 실패: {e}")
+            _toss_help()
+
+    accts = st.session_state.get("toss_accounts") or []
+    if accts:
+        from core.brokers import toss as _toss
+        sel = st.selectbox(
+            "계좌 선택", accts,
+            format_func=lambda a: f"{_toss.account_id(a)} · {a.get('accountNo', a.get('name', ''))}",
+        )
+        account_seq = _toss.account_id(sel)
+        with st.expander("🔍 계좌 원본 (문제 있을 때 확인)"):
+            st.json(accts)
+            st.caption(f"X-Tossinvest-Account 헤더로 보낼 값: {account_seq}")
+        if account_seq is None:
+            st.error("계좌 식별자를 찾지 못했습니다. 위 '계좌 원본'에 보이는 키 이름을 알려주세요.")
+
+        c1, c2 = st.columns([1, 1])
+        with c2:
+            months = st.number_input("체결내역 기간(개월)", 1, 24, 3)
+        with c1:
+            if st.button("③ 보유종목 불러오기", use_container_width=True):
+                try:
+                    items = _toss_client().get_holdings(account_seq)["items"]
+                    st.session_state["toss_holdings"] = pd.DataFrame([
+                        {"코드": it["symbol"], "종목": it["name"], "수량": it["quantity"],
+                         "평균단가": it["avg_price"], "현재가": it["last_price"],
+                         "평가금액": it["market_value"], "평가손익": it["profit_loss"]}
+                        for it in items
+                    ]) if items else pd.DataFrame()
+                except Exception as e:  # noqa: BLE001
+                    st.error(f"보유종목 조회 실패: {e}")
+
+        if st.button("④ 체결내역 가져오기 → 매매일지", type="primary"):
+            try:
+                from core import toss_sync
+                today = dt.date.today()
+                frm = (today - dt.timedelta(days=int(months) * 31)).isoformat()
+                orders = list(_toss_client().iter_closed_orders(
+                    account_seq, date_from=frm, date_to=today.isoformat()))
+                st.session_state["trade_import_result"] = toss_sync.import_toss_orders(orders)
+                st.rerun()
+            except Exception as e:  # noqa: BLE001
+                st.error(f"체결내역 가져오기 실패: {e}")
+
+        hdf = st.session_state.get("toss_holdings")
+        if hdf is not None:
+            st.caption("보유종목")
+            if hdf.empty:
+                st.info("보유종목이 없습니다.")
+            else:
+                st.dataframe(hdf, use_container_width=True, hide_index=True)

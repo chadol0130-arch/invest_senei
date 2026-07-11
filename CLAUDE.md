@@ -22,6 +22,10 @@ py -m pytest                            # 단위테스트 (네트워크 불필�
 - `core/trades.py`, `core/learning.py` — 매매기록(% 손익), 과거기록·원칙·교훈 조회(학습 루프)
 - `core/agents.py` — **AI 페르소나 에이전트** (미너비니/버핏/린치/오닐). 프롬프트는 `PERSONAS` dict.
   LLM 자동감지: ANTHROPIC_API_KEY → 로컬 `claude` CLI 순. **"에이전트 말투/관점 바꿔줘"는 여기.**
+- `core/coaching.py` — **매매 코칭**: 전체 매매기록 지표 분석 + 미너비니·라이언·종합 코치 리포트(agents LLM 재사용).
+  근거 원칙 임베드(`*_PRINCIPLES` 상수), 제안원칙 파싱. **"코치 원칙/어조 바꿔줘"는 여기.**
+- `docs/coaching_minervini_ryan.md` — 코칭 근거가 되는 두 트레이더의 **수집 원칙 코퍼스**(출처 URL 포함).
+- `core/brokers/toss.py`, `core/toss_sync.py` — **토스증권 Open API**(읽기 전용: 계좌/보유/체결내역) → 매매일지 FIFO 반영.
 - `core/db/` — SQLite 스키마(`schema.py`)·CRUD(`repo.py`). 새 테이블은 `create_all`이 자동 생성.
 - `pages/1~8` — Streamlit 페이지 (업로드/차트선별/정성분석/매크로/매수기록/성과/회고/에이전트분석)
 - `docs/kiwoom_조건식.md` — **키움 조건검색(0150) 추세추종 전략 레시피 7종** (턴어라운드/삼각수렴/추세템플릿/신고가/눌림목/박스돌파/골든크로스). "조건식·검색식 보여줘/추가해줘" 요청은 이 파일.

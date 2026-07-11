@@ -144,6 +144,19 @@ trades = Table(
     Column("created_at", Text),
 )
 
+# --- imported orders (dedup ledger for broker-API / file syncs) --------------
+# Records which external order ids have already been turned into a trade so that
+# re-running a sync (e.g. Toss order history) is idempotent — no duplicates.
+imported_orders = Table(
+    "imported_orders",
+    metadata,
+    Column("source", Text, nullable=False),     # e.g. "toss"
+    Column("order_id", Text, nullable=False),    # broker order id
+    Column("trade_id", Integer),                 # resulting trade (null if a sell/skip)
+    Column("imported_at", Text),
+    UniqueConstraint("source", "order_id", name="uq_imported_order"),
+)
+
 # --- trade reviews / lessons -------------------------------------------------
 trade_reviews = Table(
     "trade_reviews",
@@ -182,6 +195,18 @@ agent_reports = Table(
     Column("verdict", Text),                   # 매수적합 / 관망 / 회피
     Column("confidence", Integer),             # 1-10
     Column("report_md", Text),
+    Column("created_at", Text),
+)
+
+# --- coaching reports (whole-journal persona coaching) -----------------------
+coaching_reports = Table(
+    "coaching_reports",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("persona", Text, nullable=False),   # minervini / ryan / synthesis
+    Column("model", Text),
+    Column("report_md", Text),
+    Column("n_trades", Integer),               # closed trades analysed
     Column("created_at", Text),
 )
 
