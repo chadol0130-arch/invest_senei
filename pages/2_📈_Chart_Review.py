@@ -118,14 +118,26 @@ def _decide_and_next(decision: str) -> None:
     st.rerun()
 
 
-# 원클릭 결정 (기록 후 자동으로 다음 종목)
+# 이전 종목으로 되돌아가기 (결정 변경 없이) — ← 방향키
+nav_prev, _ = st.columns([1, 3])
+if nav_prev.button("◀ 이전 종목", key="btn_prev", shortcut="Left",
+                   use_container_width=True):
+    st.session_state[idx_key] = (sel - 1) % len(candidates)
+    st.rerun()
+
+st.caption("⌨️ 단축키:  ↑ 선택   → 관찰   ↓ 패스   ← 이전  (차트 영역을 한 번 클릭한 뒤 사용하면 안정적)")
+
+# 단축키/클릭 결정 (기록 후 자동으로 다음 종목). 화면 순서는 ↑→↓ 방향과 맞춰 선택/관찰/패스
 q1, q2, q3 = st.columns(3)
-if q1.button("🟢 선택 → 다음", type="primary", use_container_width=True):
+if q1.button("🟢 선택 → 다음", type="primary", key="btn_select",
+             shortcut="Up", use_container_width=True):
     _decide_and_next("selected")
-if q2.button("🔴 선택안함 → 다음", use_container_width=True):
-    _decide_and_next("passed")
-if q3.button("🟡 관찰 → 다음", use_container_width=True):
+if q2.button("🟡 관찰 → 다음", key="btn_watch",
+             shortcut="Right", use_container_width=True):
     _decide_and_next("watch")
+if q3.button("🔴 선택안함 → 다음", key="btn_pass",
+             shortcut="Down", use_container_width=True):
+    _decide_and_next("passed")
 
 # 세밀 조정용 (현재 값 변경만, 이동 없음)
 with st.expander("결정 직접 수정"):
