@@ -30,6 +30,58 @@ def record_sell(trade_id: int, exit_date: str, exit_price: float) -> float | Non
     return realized
 
 
+def recompute_realized(entry_price: float | None, exit_price: float | None) -> float | None:
+    """Realized % return from entry/exit prices, or None if either is missing."""
+    if entry_price and exit_price:
+        return (exit_price / entry_price - 1) * 100
+    return None
+
+
+def add_trade(
+    code: str,
+    name: str | None = None,
+    *,
+    entry_date: str,
+    entry_price: float,
+    qty: float | None = None,
+    thesis: str = "",
+    stop_price: float | None = None,
+    target_price: float | None = None,
+    exit_date: str | None = None,
+    exit_price: float | None = None,
+) -> int:
+    """Create a trade for any ticker (upserting the security). If an exit price
+    is given, the trade is opened and immediately closed with realized %."""
+    from core.tickers import normalize
+
+    t = normalize(code)
+    sid = repo.upsert_security(t.code, name or None, t.market.value, t.yf_symbol)
+    tid = repo.insert_trade(
+        sid, entry_date, entry_price, qty, thesis, stop_price, target_price,
+    )
+    if exit_price:
+        repo.close_trade(tid, exit_date, exit_price, recompute_realized(entry_price, exit_price))
+    return tid
+
+
+def update_trade(trade_id: int, **fields) -> None:
+    """Update a trade's fields, re-deriving status + realized % from the merged
+    entry/exit prices (setting a valid exit closes it; clearing it reopens)."""
+    merged = {**(repo.get_trade(trade_id) or {}), **fields}
+    entry_price, exit_price = merged.get("entry_price"), merged.get("exit_price")
+    fields = dict(fields)
+    if exit_price:
+        fields["status"] = "closed"
+        fields["realized_pct"] = recompute_realized(entry_price, exit_price)
+    else:
+        fields.update(status="open", realized_pct=None, exit_date=None, exit_price=None)
+    repo.update_trade(trade_id, **fields)
+
+
+def delete_trade(trade_id: int) -> None:
+    repo.delete_trade(trade_id)
+
+
 def open_trades() -> list[dict]:
     return repo.list_trades(status="open")
 

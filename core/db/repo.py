@@ -596,6 +596,28 @@ def close_trade(
         )
 
 
+_TRADE_UPDATABLE = {
+    "entry_date", "entry_price", "qty", "thesis", "stop_price", "target_price",
+    "exit_date", "exit_price", "status", "realized_pct", "session_id",
+}
+
+
+def update_trade(trade_id: int, **fields) -> None:
+    """Update arbitrary trade columns (whitelisted). No-op if nothing valid."""
+    vals = {k: v for k, v in fields.items() if k in _TRADE_UPDATABLE}
+    if not vals:
+        return
+    eng = get_engine()
+    with eng.begin() as conn:
+        conn.execute(update(trades).where(trades.c.id == trade_id).values(**vals))
+
+
+def delete_trade(trade_id: int) -> None:
+    eng = get_engine()
+    with eng.begin() as conn:
+        conn.execute(delete(trades).where(trades.c.id == trade_id))
+
+
 def get_trade(trade_id: int) -> Optional[dict]:
     eng = get_engine()
     with eng.connect() as conn:
