@@ -6,7 +6,7 @@ import datetime as dt
 import streamlit as st
 
 import config
-from core import charts, performance, prices, screening
+from core import charts, performance, prices, screening, sectors
 from core.db import engine, repo
 from core.tickers import normalize
 from core.uiutil import DECISION_LABEL, session_selector
@@ -26,6 +26,19 @@ if not candidates:
     st.warning("이 세션에는 후보 종목이 없습니다.")
     st.stop()
 
+# --- 중복(이전 세션 등장) 제외 ----------------------------------------------
+dupes = sectors.duplicate_security_ids(session["id"])
+if dupes:
+    exclude_dupes = st.checkbox(
+        f"♻️ 중복 제외 (이전 세션에 이미 등장한 {len(dupes)}종목)", value=True,
+        help="다른 세션에서 이미 검토한 종목을 목록에서 숨깁니다. 끄면 ♻️ 표시와 함께 보입니다.",
+    )
+    if exclude_dupes:
+        candidates = [c for c in candidates if c["security_id"] not in dupes]
+        if not candidates:
+            st.info("모든 후보가 이전 세션 중복입니다. 위 체크를 끄면 볼 수 있습니다.")
+            st.stop()
+
 
 @st.cache_data(show_spinner="가격 불러오는 중…")
 def load_daily(security_id: int, code: str, day: str):
@@ -43,7 +56,9 @@ st.session_state.setdefault(idx_key, 0)
 st.session_state[idx_key] = min(st.session_state[idx_key], len(candidates) - 1)
 
 labels = [
-    f'{c["code"]} · {c["name"]}  [{DECISION_LABEL[c["decision"]]}]' for c in candidates
+    f'{"♻️ " if c["security_id"] in dupes else ""}{c["code"]} · {c["name"]}  '
+    f'[{DECISION_LABEL[c["decision"]]}]'
+    for c in candidates
 ]
 sel = st.selectbox(
     "종목", range(len(candidates)),

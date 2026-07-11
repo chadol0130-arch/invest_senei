@@ -243,6 +243,31 @@ def list_candidates(session_id: int) -> list[dict]:
     return _rows_to_dicts(rows)
 
 
+def list_all_candidates() -> list[dict]:
+    """Every candidate across all sessions, joined with session + security info.
+    Powers cross-session duplicate detection and the sector timeline."""
+    eng = get_engine()
+    j = screening_candidates.join(
+        securities, screening_candidates.c.security_id == securities.c.id
+    ).join(screening_sessions, screening_candidates.c.session_id == screening_sessions.c.id)
+    q = (
+        select(
+            screening_candidates.c.id.label("candidate_id"),
+            screening_candidates.c.session_id,
+            screening_candidates.c.security_id,
+            screening_candidates.c.decision,
+            securities.c.code, securities.c.name, securities.c.market, securities.c.sector,
+            screening_sessions.c.label.label("session_label"),
+            screening_sessions.c.screening_date,
+        )
+        .select_from(j)
+        .order_by(screening_candidates.c.session_id)
+    )
+    with eng.connect() as conn:
+        rows = conn.execute(q).fetchall()
+    return _rows_to_dicts(rows)
+
+
 def get_candidate(candidate_id: int) -> Optional[dict]:
     eng = get_engine()
     with eng.connect() as conn:

@@ -21,9 +21,9 @@ _HTS_TEXT = (
 def test_hts_export_cp949():
     rows = parse_universe_csv(io.BytesIO(_HTS_TEXT.encode("cp949")))
     assert rows == [
-        ("BDL", "플래니건스"),
-        ("ACMR", "ACM 리서치"),
-        ("TSM", "TSMC(ADR)"),
+        ("BDL", "플래니건스", "레스토랑"),
+        ("ACMR", "ACM 리서치", "반도체"),
+        ("TSM", "TSMC(ADR)", "반도체"),
     ]
 
 
@@ -35,19 +35,25 @@ def test_hts_export_utf8_variant():
 def test_plain_ticker_name_csv():
     data = "ticker,name\n005930,삼성전자\nAAPL,Apple\n".encode("utf-8")
     rows = parse_universe_csv(io.BytesIO(data))
-    assert rows == [("005930", "삼성전자"), ("AAPL", "Apple")]
+    assert rows == [("005930", "삼성전자", None), ("AAPL", "Apple", None)]
 
 
 def test_headerless_csv():
     data = "005930,삼성전자\nAAPL,Apple\n".encode("utf-8")
     rows = parse_universe_csv(io.BytesIO(data))
-    assert rows == [("005930", "삼성전자"), ("AAPL", "Apple")]
+    assert rows == [("005930", "삼성전자", None), ("AAPL", "Apple", None)]
 
 
 def test_headerless_with_preamble():
     data = "Version=1.0\n005930,삼성전자\nAAPL,Apple\n".encode("cp949")
     rows = parse_universe_csv(io.BytesIO(data))
-    assert rows == [("005930", "삼성전자"), ("AAPL", "Apple")]
+    assert rows == [("005930", "삼성전자", None), ("AAPL", "Apple", None)]
+
+
+def test_sector_column_captured():
+    data = "종목코드,종목명,업종\n005930,삼성전자,반도체\nAAPL,애플,IT\n".encode("utf-8")
+    rows = parse_universe_csv(io.BytesIO(data))
+    assert rows == [("005930", "삼성전자", "반도체"), ("AAPL", "애플", "IT")]
 
 
 def test_hts_kr_ticker_apostrophe():
@@ -57,7 +63,7 @@ def test_hts_kr_ticker_apostrophe():
         "KP005930,'005930,삼성전자,\"61,000\"\n"
     ).encode("cp949")
     rows = parse_universe_csv(io.BytesIO(data))
-    assert rows == [("005930", "삼성전자")]
+    assert rows == [("005930", "삼성전자", None)]
     t = normalize(rows[0][0])
     assert t.market is Market.KR
     assert t.code == "005930"

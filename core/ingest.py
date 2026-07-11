@@ -20,6 +20,7 @@ from core.tickers import Market, lookup_kr_name, normalize
 
 _TICKER_HEADERS = ("ticker", "code", "symbol", "종목코드", "코드", "종목", "ticker_code")
 _NAME_HEADERS = ("name", "종목명", "회사명", "company", "이름", "기업명")
+_SECTOR_HEADERS = ("업종", "섹터", "업종명", "산업", "sector", "industry")
 _HEADER_SCAN_LINES = 10  # HTS exports put junk (Version=...) before the header
 
 ProgressCb = Optional[Callable[[int, int, str, str], None]]
@@ -56,12 +57,15 @@ def _find_header_line(lines: list[str]) -> Optional[int]:
     return None
 
 
-def parse_universe_csv(file) -> list[tuple[str, Optional[str]]]:
-    """Return [(ticker, name|None), ...] from an uploaded CSV or file path."""
+def parse_universe_csv(file) -> list[tuple[str, Optional[str], Optional[str]]]:
+    """Return [(ticker, name|None, sector|None), ...] from a CSV or file path.
+
+    The sector (업종) column of Kiwoom/HTS exports is captured when present."""
     text = _decode(_read_bytes(file))
     lines = text.splitlines()
     header_idx = _find_header_line(lines)
 
+    scol = None
     if header_idx is not None:
         df = pd.read_csv(
             io.StringIO("\n".join(lines[header_idx:])), dtype=str
@@ -69,6 +73,7 @@ def parse_universe_csv(file) -> list[tuple[str, Optional[str]]]:
         lower = {str(c).strip().lower(): c for c in df.columns}
         tcol = next((lower[h] for h in _TICKER_HEADERS if h in lower), None)
         ncol = next((lower[h] for h in _NAME_HEADERS if h in lower), None)
+        scol = next((lower[h] for h in _SECTOR_HEADERS if h in lower), None)
     else:
         # No recognised header — treat the file as headerless positional data,
         # skipping any preamble lines that hold no comma-separated fields.
@@ -77,19 +82,20 @@ def parse_universe_csv(file) -> list[tuple[str, Optional[str]]]:
         tcol = df.columns[0]
         ncol = df.columns[1] if df.shape[1] > 1 else None
 
-    out: list[tuple[str, Optional[str]]] = []
+    out: list[tuple[str, Optional[str], Optional[str]]] = []
     for _, row in df.iterrows():
         ticker = _clean_cell(row[tcol])
         # skip blanks, stray header repeats and preamble junk like "Version=1.0"
         if not ticker or "=" in ticker or ticker.lower() in _TICKER_HEADERS:
             continue
         name = _clean_cell(row[ncol]) if ncol is not None else ""
-        out.append((ticker, name or None))
+        sector = _clean_cell(row[scol]) if scol is not None else ""
+        out.append((ticker, name or None, sector or None))
     return out
 
 
 def ingest_universe(
-    rows: Iterable[tuple[str, Optional[str]]],
+    rows: Iterable[tuple],  # (ticker, name|None[, sector|None])
     label: str,
     screening_date: str,
     source_csv: Optional[str] = None,
@@ -108,14 +114,20 @@ def ingest_universe(
     # Import here so the price chain (FDR/yfinance) loads only when ingesting.
     from core import prices
 
-    for i, (raw, name) in enumerate(rows):
+    for i, row in enumerate(rows):
+        raw = row[0]
+        name = row[1] if len(row) > 1 else None
+        sector = row[2] if len(row) > 2 else None
         t = normalize(raw)
         display_name = name
         if not display_name and t.market is Market.KR:
             display_name = lookup_kr_name(t.code)
         display_name = display_name or t.code
 
-        sid = repo.upsert_security(t.code, display_name, t.market.value, t.yf_symbol)
+        # Sector comes from the CSV (업종) if present; otherwise it's filled later
+        # via the '업종 자동 채우기' button (yfinance) — kept out of ingest to stay fast.
+        sid = repo.upsert_security(t.code, display_name, t.market.value, t.yf_symbol,
+                                   sector or None)
         cid = repo.add_candidate(session_id, sid)
 
         status = "ok"

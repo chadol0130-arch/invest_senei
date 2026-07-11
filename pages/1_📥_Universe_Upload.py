@@ -6,8 +6,8 @@ import datetime as dt
 import pandas as pd
 import streamlit as st
 
-from core import ingest
-from core.db import engine
+from core import ingest, sectors
+from core.db import engine, repo
 
 st.set_page_config(page_title="유니버스 업로드", page_icon="📥", layout="wide")
 engine.init_db()
@@ -37,7 +37,7 @@ if uploaded is not None:
         else:
             st.success(f"{len(rows)}개 종목 인식됨")
             st.dataframe(
-                pd.DataFrame(rows, columns=["ticker", "name"]),
+                pd.DataFrame(rows, columns=["ticker", "name", "sector"]),
                 use_container_width=True, height=240,
             )
     except Exception as e:  # noqa: BLE001
@@ -59,8 +59,24 @@ if st.button("🚀 수집 시작 (Ingest & Fetch)", type="primary", disabled=dis
 
     ok = sum(1 for r in results if r["status"] == "ok")
     st.success(f"세션 #{session_id} 생성 · 가격 수집 성공 {ok}/{len(results)}")
-    res_df = pd.DataFrame(results)[["code", "name", "market", "status"]]
-    st.dataframe(res_df, use_container_width=True)
+
+    # 섹터·중복(이전 세션 등장) 표기
+    cands = repo.list_candidates(session_id)
+    status_by_code = {r["code"]: r["status"] for r in results}
+    dupes = sectors.duplicate_security_ids(session_id)
+    res_df = pd.DataFrame([
+        {
+            "code": c["code"], "name": c["name"], "market": c["market"],
+            "섹터": c.get("sector") or "미분류",
+            "중복": "♻️ 중복" if c["security_id"] in dupes else "",
+            "status": status_by_code.get(c["code"], ""),
+        }
+        for c in cands
+    ])
+    st.dataframe(res_df, use_container_width=True, hide_index=True)
+    n_dupe = len(dupes)
+    if n_dupe:
+        st.caption(f"♻️ 이전 세션에 이미 등장한 종목 {n_dupe}개 — **📈 Chart Review**에서 기본 제외됩니다.")
     if ok < len(results):
         st.warning("일부 종목 수집 실패 — 티커 형식을 확인하거나 네트워크/시장을 점검하세요.")
-    st.info("➡️ 좌측 **📈 Chart Review** 에서 일/주봉 차트를 확인하고 선별하세요.")
+    st.info("➡️ 좌측 **📈 Chart Review** 에서 차트를 확인하고 선별하세요. **🧩 Sector Analysis**에서 섹터 강도를 봅니다.")
