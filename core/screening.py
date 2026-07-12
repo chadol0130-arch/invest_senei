@@ -41,6 +41,12 @@ def collect_unselected_as_watch(session_id: int) -> int:
     return moved
 
 
+def prior_candidate_codes() -> set[str]:
+    """Canonical ticker codes that already appear in ANY screening session.
+    Used to drop repeats from a new upload before screening."""
+    return {c["code"] for c in repo.list_all_candidates()}
+
+
 def decision_counts(session_id: int) -> dict[str, int]:
     counts: dict[str, int] = {}
     for c in repo.list_candidates(session_id):

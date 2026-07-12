@@ -1,7 +1,9 @@
 """Tests for universe-CSV parsing, including Korean brokerage HTS exports."""
 import io
 
-from core.ingest import parse_universe_csv
+import pandas as pd
+
+from core.ingest import parse_universe_csv, parse_universe_file
 from core.tickers import Market, normalize
 
 # Mirrors the real HTS export: Version preamble, CP949 encoding, apostrophe
@@ -48,6 +50,20 @@ def test_headerless_with_preamble():
     data = "Version=1.0\n005930,삼성전자\nAAPL,Apple\n".encode("cp949")
     rows = parse_universe_csv(io.BytesIO(data))
     assert rows == [("005930", "삼성전자", None), ("AAPL", "Apple", None)]
+
+
+def test_parse_excel_file(tmp_path):
+    df = pd.DataFrame({"종목코드": ["005930", "AAPL"], "종목명": ["삼성전자", "애플"],
+                       "업종": ["반도체", "IT"]})
+    path = tmp_path / "universe.xlsx"
+    df.to_excel(path, index=False)
+    rows = parse_universe_file(path, "universe.xlsx")
+    assert rows == [("005930", "삼성전자", "반도체"), ("AAPL", "애플", "IT")]
+
+
+def test_parse_file_csv_fallback():
+    data = io.BytesIO("ticker,name\n005930,삼성전자\n".encode("utf-8"))
+    assert parse_universe_file(data, "x.csv") == [("005930", "삼성전자", None)]
 
 
 def test_sector_column_captured():

@@ -9,17 +9,51 @@ import config
 from core import charts, performance, prices, screening, sectors
 from core.db import engine, repo
 from core.tickers import normalize
-from core.uiutil import DECISION_LABEL, session_selector
+from core.uiutil import DECISION_LABEL
 
 st.set_page_config(page_title="차트 선별", page_icon="📈", layout="wide")
 engine.init_db()
 
 st.title("📈 차트 선별")
 
-session = session_selector()
-if session is None:
+# --- 날짜별 선별 세션 (상단 자리) -------------------------------------------
+_sessions = repo.list_sessions()
+if not _sessions:
     st.warning("먼저 **📥 Universe Upload** 에서 종목을 업로드하세요.")
     st.stop()
+
+_ids = [s["id"] for s in _sessions]
+active_id = st.session_state.get("active_session_id")
+if active_id not in _ids:
+    active_id = _sessions[0]["id"]
+    st.session_state["active_session_id"] = active_id
+
+st.markdown("##### 📅 날짜별 선별 세션 — 클릭해서 그 날짜만 선별")
+_recent = _sessions[:8]
+_cols = st.columns(len(_recent))
+for _i, _s in enumerate(_recent):
+    _cnt = screening.decision_counts(_s["id"])
+    _total = sum(_cnt.values())
+    _decided = _total - _cnt.get("undecided", 0)
+    with _cols[_i]:
+        if st.button(f'{_s["screening_date"]}\n선별 {_decided}/{_total}', key=f"slot_{_s['id']}",
+                     use_container_width=True,
+                     type="primary" if _s["id"] == active_id else "secondary"):
+            st.session_state["active_session_id"] = _s["id"]
+            st.rerun()
+if len(_sessions) > 8:
+    _older = {f'#{s["id"]} · {s["screening_date"]} · {s["label"]}': s["id"] for s in _sessions[8:]}
+    _pick = st.selectbox("이전 세션 더 보기", ["(선택)"] + list(_older))
+    if _pick != "(선택)":
+        st.session_state["active_session_id"] = _older[_pick]
+        st.rerun()
+
+session = repo.get_session(active_id)
+if session is None:
+    st.warning("세션을 찾을 수 없습니다.")
+    st.stop()
+st.caption(f'선별 중: **{session["label"]}** ({session["screening_date"]})')
+st.divider()
 
 candidates = repo.list_candidates(session["id"])
 if not candidates:

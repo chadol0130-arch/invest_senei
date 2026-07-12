@@ -37,6 +37,20 @@ def resolve_sector(code: str, market: str, yf_symbol: str | None = None) -> str 
         return None
 
 
+def fill_session_sectors(session_id: int, progress_cb=None) -> tuple[int, int]:
+    """Resolve sectors for a session's candidates that lack one. (filled, attempted)."""
+    todo = [c for c in repo.list_candidates(session_id) if not (c.get("sector") or "").strip()]
+    filled = 0
+    for i, c in enumerate(todo):
+        sec = resolve_sector(c["code"], c.get("market"), c.get("yf_symbol"))
+        if sec:
+            repo.update_security_sector(c["security_id"], sec)
+            filled += 1
+        if progress_cb:
+            progress_cb(i + 1, len(todo), c["code"], sec or "미확인")
+    return filled, len(todo)
+
+
 def backfill_sectors(only_missing: bool = True, progress_cb=None) -> tuple[int, int]:
     """Fill `securities.sector` by auto-lookup. Returns (filled, attempted)."""
     secs = repo.list_securities()

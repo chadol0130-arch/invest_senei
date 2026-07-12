@@ -57,32 +57,20 @@ def _find_header_line(lines: list[str]) -> Optional[int]:
     return None
 
 
-def parse_universe_csv(file) -> list[tuple[str, Optional[str], Optional[str]]]:
-    """Return [(ticker, name|None, sector|None), ...] from a CSV or file path.
+def _detect_cols(df):
+    """(ticker, name, sector) column labels from a headered DataFrame."""
+    lower = {str(c).strip().lower(): c for c in df.columns}
+    return (
+        next((lower[h] for h in _TICKER_HEADERS if h in lower), None),
+        next((lower[h] for h in _NAME_HEADERS if h in lower), None),
+        next((lower[h] for h in _SECTOR_HEADERS if h in lower), None),
+    )
 
-    The sector (업종) column of Kiwoom/HTS exports is captured when present."""
-    text = _decode(_read_bytes(file))
-    lines = text.splitlines()
-    header_idx = _find_header_line(lines)
 
-    scol = None
-    if header_idx is not None:
-        df = pd.read_csv(
-            io.StringIO("\n".join(lines[header_idx:])), dtype=str
-        ).fillna("")
-        lower = {str(c).strip().lower(): c for c in df.columns}
-        tcol = next((lower[h] for h in _TICKER_HEADERS if h in lower), None)
-        ncol = next((lower[h] for h in _NAME_HEADERS if h in lower), None)
-        scol = next((lower[h] for h in _SECTOR_HEADERS if h in lower), None)
-    else:
-        # No recognised header — treat the file as headerless positional data,
-        # skipping any preamble lines that hold no comma-separated fields.
-        body = [ln for ln in lines if "," in ln]
-        df = pd.read_csv(io.StringIO("\n".join(body)), dtype=str, header=None).fillna("")
-        tcol = df.columns[0]
-        ncol = df.columns[1] if df.shape[1] > 1 else None
-
+def _build_rows(df, tcol, ncol, scol) -> list[tuple[str, Optional[str], Optional[str]]]:
     out: list[tuple[str, Optional[str], Optional[str]]] = []
+    if tcol is None:
+        return out
     for _, row in df.iterrows():
         ticker = _clean_cell(row[tcol])
         # skip blanks, stray header repeats and preamble junk like "Version=1.0"
@@ -92,6 +80,37 @@ def parse_universe_csv(file) -> list[tuple[str, Optional[str], Optional[str]]]:
         sector = _clean_cell(row[scol]) if scol is not None else ""
         out.append((ticker, name or None, sector or None))
     return out
+
+
+def parse_universe_csv(file) -> list[tuple[str, Optional[str], Optional[str]]]:
+    """Return [(ticker, name|None, sector|None), ...] from a CSV or file path.
+
+    The sector (업종) column of Kiwoom/HTS exports is captured when present."""
+    text = _decode(_read_bytes(file))
+    lines = text.splitlines()
+    header_idx = _find_header_line(lines)
+
+    if header_idx is not None:
+        df = pd.read_csv(io.StringIO("\n".join(lines[header_idx:])), dtype=str).fillna("")
+        tcol, ncol, scol = _detect_cols(df)
+    else:
+        # No recognised header — treat the file as headerless positional data,
+        # skipping any preamble lines that hold no comma-separated fields.
+        body = [ln for ln in lines if "," in ln]
+        df = pd.read_csv(io.StringIO("\n".join(body)), dtype=str, header=None).fillna("")
+        tcol = df.columns[0]
+        ncol = df.columns[1] if df.shape[1] > 1 else None
+        scol = None
+    return _build_rows(df, tcol, ncol, scol)
+
+
+def parse_universe_file(file, filename: str = "") -> list[tuple[str, Optional[str], Optional[str]]]:
+    """Parse a universe CSV **or** Excel (.xlsx/.xls) into (ticker, name, sector) rows."""
+    name = (filename or getattr(file, "name", "") or "").lower()
+    if name.endswith((".xlsx", ".xls")):
+        df = pd.read_excel(io.BytesIO(_read_bytes(file)), dtype=str).fillna("")
+        return _build_rows(df, *_detect_cols(df))
+    return parse_universe_csv(file)
 
 
 def ingest_universe(

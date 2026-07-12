@@ -77,6 +77,20 @@ def test_backfill_sectors_fills_missing(monkeypatch, fresh_db):
     assert by_code["000660"]["sector"] == "반도체"  # untouched
 
 
+def test_fill_session_sectors(monkeypatch, fresh_db):
+    s1 = repo.create_session("s1", "2026-01-01", None)
+    a = repo.upsert_security("005930", "삼성", "KR", "005930.KS", None)     # missing
+    b = repo.upsert_security("000660", "하이닉스", "KR", "000660.KS", "반도체")  # already set
+    repo.add_candidate(s1, a)
+    repo.add_candidate(s1, b)
+    monkeypatch.setattr(sectors, "resolve_sector",
+                        lambda code, market, yf=None: "전기전자" if code == "005930" else "X")
+    filled, attempted = sectors.fill_session_sectors(s1)
+    assert filled == 1 and attempted == 1                 # only the missing one attempted
+    assert repo.get_security_by_id(a)["sector"] == "전기전자"
+    assert repo.get_security_by_id(b)["sector"] == "반도체"   # untouched
+
+
 def test_sector_timeline_added_removed_and_buckets(fresh_db):
     a, b, c = _sec("111111", "AI"), _sec("222222", "조선"), _sec("333333", "IT")
     s1 = repo.create_session("s1", "2026-01-01", None)
