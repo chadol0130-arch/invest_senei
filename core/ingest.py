@@ -18,7 +18,8 @@ import pandas as pd
 from core.db import repo
 from core.tickers import Market, lookup_kr_name, normalize
 
-_TICKER_HEADERS = ("ticker", "code", "symbol", "종목코드", "코드", "종목", "ticker_code")
+_TICKER_HEADERS = ("ticker", "code", "symbol", "종목코드", "코드", "종목",
+                   "ticker_code", "단축코드", "코드번호", "종목번호")
 _NAME_HEADERS = ("name", "종목명", "회사명", "company", "이름", "기업명")
 _SECTOR_HEADERS = ("업종", "섹터", "업종명", "산업", "sector", "industry")
 _HEADER_SCAN_LINES = 10  # HTS exports put junk (Version=...) before the header
@@ -104,12 +105,30 @@ def parse_universe_csv(file) -> list[tuple[str, Optional[str], Optional[str]]]:
     return _build_rows(df, tcol, ncol, scol)
 
 
+def _rows_from_excel(raw) -> list[tuple[str, Optional[str], Optional[str]]]:
+    """Rows from an Excel sheet read with header=None, tolerating a title/preamble
+    row above the real header (common in broker exports)."""
+    hdr = None
+    for i in range(min(_HEADER_SCAN_LINES, len(raw))):
+        cells = {_clean_cell(c).lower() for c in raw.iloc[i].tolist()}
+        if cells & set(_TICKER_HEADERS):
+            hdr = i
+            break
+    if hdr is None:
+        # No recognised ticker header — return nothing (the UI warns), rather than
+        # mis-reading a rank/price column as tickers.
+        return []
+    df = raw.iloc[hdr + 1:].copy()
+    df.columns = [_clean_cell(c) for c in raw.iloc[hdr].tolist()]
+    return _build_rows(df, *_detect_cols(df))
+
+
 def parse_universe_file(file, filename: str = "") -> list[tuple[str, Optional[str], Optional[str]]]:
     """Parse a universe CSV **or** Excel (.xlsx/.xls) into (ticker, name, sector) rows."""
     name = (filename or getattr(file, "name", "") or "").lower()
     if name.endswith((".xlsx", ".xls")):
-        df = pd.read_excel(io.BytesIO(_read_bytes(file)), dtype=str).fillna("")
-        return _build_rows(df, *_detect_cols(df))
+        raw = pd.read_excel(io.BytesIO(_read_bytes(file)), dtype=str, header=None).fillna("")
+        return _rows_from_excel(raw)
     return parse_universe_csv(file)
 
 

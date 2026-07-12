@@ -6,51 +6,61 @@ import datetime as dt
 import streamlit as st
 
 import config
-from core import charts, performance, prices, screening, sectors
+from core import charts, ingest, performance, prices, screening, sectors, upload_flow
 from core.db import engine, repo
+from core.session_nav import week_of_month
 from core.tickers import normalize
-from core.uiutil import DECISION_LABEL
+from core.uiutil import DECISION_LABEL, session_folder_nav
 
 st.set_page_config(page_title="차트 선별", page_icon="📈", layout="wide")
 engine.init_db()
 
 st.title("📈 차트 선별")
 
-# --- 날짜별 선별 세션 (상단 자리) -------------------------------------------
-_sessions = repo.list_sessions()
-if not _sessions:
+# --- 선별 세션 폴더 (연도/월/주차/일 로 찾아가기) ----------------------------
+if not repo.list_sessions():
     st.warning("먼저 **📥 Universe Upload** 에서 종목을 업로드하세요.")
     st.stop()
 
-_ids = [s["id"] for s in _sessions]
-active_id = st.session_state.get("active_session_id")
-if active_id not in _ids:
-    active_id = _sessions[0]["id"]
-    st.session_state["active_session_id"] = active_id
+st.markdown("##### 🗂 선별 세션 폴더 — 연도 › 월 › 주차 › 일 로 찾아가기")
 
-st.markdown("##### 📅 날짜별 선별 세션 — 클릭해서 그 날짜만 선별")
-_recent = _sessions[:8]
-_cols = st.columns(len(_recent))
-for _i, _s in enumerate(_recent):
-    _cnt = screening.decision_counts(_s["id"])
-    _total = sum(_cnt.values())
-    _decided = _total - _cnt.get("undecided", 0)
-    with _cols[_i]:
-        if st.button(f'{_s["screening_date"]}\n선별 {_decided}/{_total}', key=f"slot_{_s['id']}",
-                     use_container_width=True,
-                     type="primary" if _s["id"] == active_id else "secondary"):
-            st.session_state["active_session_id"] = _s["id"]
+# --- ➕ 새 날짜 추가 (CSV/엑셀 → 자동 분류) ----------------------------------
+with st.expander("➕ 새 날짜 추가 — CSV/엑셀 올리면 해당 날짜 폴더로 자동 분류"):
+    _ac1, _ac2 = st.columns(2)
+    _add_date = _ac1.date_input("선별 기준일", value=dt.date.today(), key="add_date")
+    _add_label = _ac2.text_input("세션 이름", value=f"스크리닝 {_add_date.isoformat()}", key="add_label")
+    _add_file = st.file_uploader("종목 파일 (CSV/Excel)", type=["csv", "xlsx", "xls"], key="add_file")
+    if _add_file is not None:
+        try:
+            _rows = ingest.parse_universe_file(_add_file, _add_file.name)
+        except Exception as e:  # noqa: BLE001
+            st.error(f"파일 파싱 실패: {e}")
+            _rows = []
+        _new_rows, _removed = upload_flow.dedup_rows(_rows) if _rows else ([], 0)
+        if not _rows:
+            st.warning("이 파일에서 종목을 인식하지 못했습니다. 헤더에 **종목코드/티커** 컬럼이 있는지 "
+                       "확인하세요. (제목 줄이 있어도 됩니다.)")
+        else:
+            st.caption(f"인식 {len(_rows)} · **신규 {len(_new_rows)}** · 이전과 중복 제거 {_removed}")
+            if not _new_rows:
+                st.info("모두 이전 세션에 이미 있는 종목이라 추가할 신규가 없습니다.")
+        if st.button("이 날짜로 추가", type="primary", disabled=not _new_rows):
+            _p1 = st.progress(0.0, text="가격 수집…")
+            _p2 = st.progress(0.0, text="섹터 조회…")
+            _sid, _results, _filled, _att = upload_flow.commit_upload(
+                _new_rows, _add_label, _add_date.isoformat(), _add_file.name,
+                price_cb=lambda d, t, c, s: _p1.progress(d / max(t, 1), text=f"가격 {d}/{t} · {c}"),
+                sector_cb=lambda d, t, c, s: _p2.progress(d / max(t, 1), text=f"섹터 {d}/{t} · {c}"),
+            )
+            st.session_state["active_session_id"] = _sid
+            st.session_state.update(nav_y=_add_date.year, nav_m=_add_date.month,
+                                    nav_w=week_of_month(_add_date.day))
+            st.success(f"세션 #{_sid} 추가 · 신규 {len(_new_rows)}종목 · 섹터 {_filled}/{_att} 채움")
             st.rerun()
-if len(_sessions) > 8:
-    _older = {f'#{s["id"]} · {s["screening_date"]} · {s["label"]}': s["id"] for s in _sessions[8:]}
-    _pick = st.selectbox("이전 세션 더 보기", ["(선택)"] + list(_older))
-    if _pick != "(선택)":
-        st.session_state["active_session_id"] = _older[_pick]
-        st.rerun()
 
-session = repo.get_session(active_id)
+session = session_folder_nav()
 if session is None:
-    st.warning("세션을 찾을 수 없습니다.")
+    st.info("위 폴더에서 날짜(세션)를 열어 선택하세요. 열려 있는 세션이 아래에서 선별됩니다.")
     st.stop()
 st.caption(f'선별 중: **{session["label"]}** ({session["screening_date"]})')
 st.divider()

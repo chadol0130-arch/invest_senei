@@ -61,6 +61,20 @@ def test_parse_excel_file(tmp_path):
     assert rows == [("005930", "삼성전자", "반도체"), ("AAPL", "애플", "IT")]
 
 
+def test_parse_excel_with_title_row(tmp_path):
+    # A title/preamble row above the real header (common in broker Excel exports)
+    frame = pd.DataFrame([
+        ["조건검색 결과", "", ""],
+        ["종목코드", "종목명", "업종"],
+        ["005930", "삼성전자", "반도체"],
+        ["AAPL", "애플", "IT"],
+    ])
+    path = tmp_path / "kiwoom.xlsx"
+    frame.to_excel(path, index=False, header=False)
+    rows = parse_universe_file(path, "kiwoom.xlsx")
+    assert rows == [("005930", "삼성전자", "반도체"), ("AAPL", "애플", "IT")]
+
+
 def test_parse_file_csv_fallback():
     data = io.BytesIO("ticker,name\n005930,삼성전자\n".encode("utf-8"))
     assert parse_universe_file(data, "x.csv") == [("005930", "삼성전자", None)]
