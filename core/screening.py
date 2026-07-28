@@ -28,6 +28,25 @@ def ensure_anchor_prices(session_id: int) -> int:
     return filled
 
 
+def collect_unselected_as_watch(session_id: int) -> int:
+    """Move every still-undecided candidate to ``watch`` so nothing you skipped
+    is lost. Explicit ``selected``/``passed``/``watch`` decisions are preserved.
+    Returns how many candidates were moved.
+    """
+    moved = 0
+    for c in repo.list_candidates(session_id):
+        if c["decision"] == "undecided":
+            repo.set_decision(c["candidate_id"], "watch")
+            moved += 1
+    return moved
+
+
+def prior_candidate_codes() -> set[str]:
+    """Canonical ticker codes that already appear in ANY screening session.
+    Used to drop repeats from a new upload before screening."""
+    return {c["code"] for c in repo.list_all_candidates()}
+
+
 def decision_counts(session_id: int) -> dict[str, int]:
     counts: dict[str, int] = {}
     for c in repo.list_candidates(session_id):

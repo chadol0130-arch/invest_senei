@@ -9,6 +9,7 @@ setup banner instead of crashing.
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -220,36 +221,46 @@ def resolve_provider() -> str | None:
     return None
 
 
-def _call_api(system: str, user: str) -> str:
+def _call_api(system: str, user: str, max_tokens: int = 2048) -> str:
     import anthropic
 
     client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
     msg = client.messages.create(
         model=config.AGENT_MODEL,
-        max_tokens=2048,
+        max_tokens=max_tokens,
         system=system,
         messages=[{"role": "user", "content": user}],
     )
     return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
 
 
-def _call_cli(system: str, user: str) -> str:
+def _call_cli(system: str, user: str, max_tokens: int = 2048) -> str:
+    # The CLI manages its own output budget; max_tokens is accepted for a
+    # uniform signature but not passed through.
+    exe = shutil.which("claude")
+    if not exe:
+        raise RuntimeError("claude CLI를 찾을 수 없습니다. (PATH에 claude가 있어야 합니다)")
+    # The prompt goes via stdin (not argv) so long coaching prompts never hit
+    # the command-line length limit; Windows .cmd/.bat shims need `cmd /c`.
+    args = ["-p", "--output-format", "text", "--model", config.AGENT_MODEL]
+    cmd = (["cmd", "/c", exe, *args]
+           if os.name == "nt" and exe.lower().endswith((".cmd", ".bat"))
+           else [exe, *args])
     prompt = f"{system.strip()}\n\n---\n\n{user.strip()}"
     res = subprocess.run(
-        ["claude", "-p", prompt, "--output-format", "text",
-         "--model", config.AGENT_MODEL],
-        capture_output=True, text=True, timeout=config.AGENT_TIMEOUT_SECONDS,
+        cmd, input=prompt, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=config.AGENT_TIMEOUT_SECONDS,
     )
     if res.returncode != 0:
-        raise RuntimeError(f"claude CLI failed: {res.stderr.strip()[:300]}")
+        raise RuntimeError(f"claude CLI 실패: {(res.stderr or '').strip()[:300]}")
     return res.stdout.strip()
 
 
-def _call_llm(system: str, user: str, provider: str) -> str:
+def _call_llm(system: str, user: str, provider: str, max_tokens: int = 2048) -> str:
     if provider == "api":
-        return _call_api(system, user)
+        return _call_api(system, user, max_tokens)
     if provider == "cli":
-        return _call_cli(system, user)
+        return _call_cli(system, user, max_tokens)
     raise RuntimeError("사용 가능한 LLM 프로바이더가 없습니다.")
 
 

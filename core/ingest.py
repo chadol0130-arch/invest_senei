@@ -16,11 +16,12 @@ from typing import Callable, Iterable, Optional
 import pandas as pd
 
 from core.db import repo
-from core.tickers import Market, lookup_kr_name, lookup_kr_sector, normalize
+from core.tickers import Market, lookup_kr_name, normalize
 
-_TICKER_HEADERS = ("ticker", "code", "symbol", "종목코드", "코드", "종목", "ticker_code")
+_TICKER_HEADERS = ("ticker", "code", "symbol", "종목코드", "코드", "종목",
+                   "ticker_code", "단축코드", "코드번호", "종목번호")
 _NAME_HEADERS = ("name", "종목명", "회사명", "company", "이름", "기업명")
-_SECTOR_HEADERS = ("sector", "업종", "섹터", "산업", "industry")
+_SECTOR_HEADERS = ("업종", "섹터", "업종명", "산업", "sector", "industry")
 _HEADER_SCAN_LINES = 10  # HTS exports put junk (Version=...) before the header
 
 ProgressCb = Optional[Callable[[int, int, str, str], None]]
@@ -57,30 +58,20 @@ def _find_header_line(lines: list[str]) -> Optional[int]:
     return None
 
 
-def parse_universe_csv(file) -> list[tuple[str, Optional[str], Optional[str]]]:
-    """Return [(ticker, name|None, sector|None), ...] from a CSV or file path."""
-    text = _decode(_read_bytes(file))
-    lines = text.splitlines()
-    header_idx = _find_header_line(lines)
+def _detect_cols(df):
+    """(ticker, name, sector) column labels from a headered DataFrame."""
+    lower = {str(c).strip().lower(): c for c in df.columns}
+    return (
+        next((lower[h] for h in _TICKER_HEADERS if h in lower), None),
+        next((lower[h] for h in _NAME_HEADERS if h in lower), None),
+        next((lower[h] for h in _SECTOR_HEADERS if h in lower), None),
+    )
 
-    if header_idx is not None:
-        df = pd.read_csv(
-            io.StringIO("\n".join(lines[header_idx:])), dtype=str
-        ).fillna("")
-        lower = {str(c).strip().lower(): c for c in df.columns}
-        tcol = next((lower[h] for h in _TICKER_HEADERS if h in lower), None)
-        ncol = next((lower[h] for h in _NAME_HEADERS if h in lower), None)
-        scol = next((lower[h] for h in _SECTOR_HEADERS if h in lower), None)
-    else:
-        # No recognised header — treat the file as headerless positional data,
-        # skipping any preamble lines that hold no comma-separated fields.
-        body = [ln for ln in lines if "," in ln]
-        df = pd.read_csv(io.StringIO("\n".join(body)), dtype=str, header=None).fillna("")
-        tcol = df.columns[0]
-        ncol = df.columns[1] if df.shape[1] > 1 else None
-        scol = None
 
+def _build_rows(df, tcol, ncol, scol) -> list[tuple[str, Optional[str], Optional[str]]]:
     out: list[tuple[str, Optional[str], Optional[str]]] = []
+    if tcol is None:
+        return out
     for _, row in df.iterrows():
         ticker = _clean_cell(row[tcol])
         # skip blanks, stray header repeats and preamble junk like "Version=1.0"
@@ -92,8 +83,57 @@ def parse_universe_csv(file) -> list[tuple[str, Optional[str], Optional[str]]]:
     return out
 
 
+def parse_universe_csv(file) -> list[tuple[str, Optional[str], Optional[str]]]:
+    """Return [(ticker, name|None, sector|None), ...] from a CSV or file path.
+
+    The sector (업종) column of Kiwoom/HTS exports is captured when present."""
+    text = _decode(_read_bytes(file))
+    lines = text.splitlines()
+    header_idx = _find_header_line(lines)
+
+    if header_idx is not None:
+        df = pd.read_csv(io.StringIO("\n".join(lines[header_idx:])), dtype=str).fillna("")
+        tcol, ncol, scol = _detect_cols(df)
+    else:
+        # No recognised header — treat the file as headerless positional data,
+        # skipping any preamble lines that hold no comma-separated fields.
+        body = [ln for ln in lines if "," in ln]
+        df = pd.read_csv(io.StringIO("\n".join(body)), dtype=str, header=None).fillna("")
+        tcol = df.columns[0]
+        ncol = df.columns[1] if df.shape[1] > 1 else None
+        scol = None
+    return _build_rows(df, tcol, ncol, scol)
+
+
+def _rows_from_excel(raw) -> list[tuple[str, Optional[str], Optional[str]]]:
+    """Rows from an Excel sheet read with header=None, tolerating a title/preamble
+    row above the real header (common in broker exports)."""
+    hdr = None
+    for i in range(min(_HEADER_SCAN_LINES, len(raw))):
+        cells = {_clean_cell(c).lower() for c in raw.iloc[i].tolist()}
+        if cells & set(_TICKER_HEADERS):
+            hdr = i
+            break
+    if hdr is None:
+        # No recognised ticker header — return nothing (the UI warns), rather than
+        # mis-reading a rank/price column as tickers.
+        return []
+    df = raw.iloc[hdr + 1:].copy()
+    df.columns = [_clean_cell(c) for c in raw.iloc[hdr].tolist()]
+    return _build_rows(df, *_detect_cols(df))
+
+
+def parse_universe_file(file, filename: str = "") -> list[tuple[str, Optional[str], Optional[str]]]:
+    """Parse a universe CSV **or** Excel (.xlsx/.xls) into (ticker, name, sector) rows."""
+    name = (filename or getattr(file, "name", "") or "").lower()
+    if name.endswith((".xlsx", ".xls")):
+        raw = pd.read_excel(io.BytesIO(_read_bytes(file)), dtype=str, header=None).fillna("")
+        return _rows_from_excel(raw)
+    return parse_universe_csv(file)
+
+
 def ingest_universe(
-    rows: Iterable[tuple],
+    rows: Iterable[tuple],  # (ticker, name|None[, sector|None])
     label: str,
     screening_date: str,
     source_csv: Optional[str] = None,
@@ -101,12 +141,10 @@ def ingest_universe(
 ) -> tuple[int, list[dict]]:
     """Create a screening session and fetch prices for every ticker.
 
-    ``rows`` may be ``(ticker, name)`` or ``(ticker, name, sector)`` tuples.
     Returns ``(session_id, results)`` where each result records the per-ticker
     fetch status (so the UI can report partial failures without crashing).
     """
-    rows = [(r[0], r[1] if len(r) > 1 else None, r[2] if len(r) > 2 else None)
-            for r in rows]
+    rows = list(rows)
     session_id = repo.create_session(label, screening_date, source_csv)
     results: list[dict] = []
     total = len(rows)
@@ -114,17 +152,20 @@ def ingest_universe(
     # Import here so the price chain (FDR/yfinance) loads only when ingesting.
     from core import prices
 
-    for i, (raw, name, sector) in enumerate(rows):
+    for i, row in enumerate(rows):
+        raw = row[0]
+        name = row[1] if len(row) > 1 else None
+        sector = row[2] if len(row) > 2 else None
         t = normalize(raw)
         display_name = name
         if not display_name and t.market is Market.KR:
             display_name = lookup_kr_name(t.code)
         display_name = display_name or t.code
-        if not sector and t.market is Market.KR:
-            sector = lookup_kr_sector(t.code)  # best-effort, None on failure
 
-        sid = repo.upsert_security(t.code, display_name, t.market.value,
-                                   t.yf_symbol, sector)
+        # Sector comes from the CSV (업종) if present; otherwise it's filled later
+        # via the '업종 자동 채우기' button (yfinance) — kept out of ingest to stay fast.
+        sid = repo.upsert_security(t.code, display_name, t.market.value, t.yf_symbol,
+                                   sector or None)
         cid = repo.add_candidate(session_id, sid)
 
         status = "ok"
@@ -139,7 +180,7 @@ def ingest_universe(
             status = f"error: {type(e).__name__}: {e}"
 
         results.append({"code": t.code, "name": display_name, "market": t.market.value,
-                        "sector": sector, "candidate_id": cid, "status": status})
+                        "candidate_id": cid, "status": status})
         if progress_cb:
             progress_cb(i + 1, total, t.code, status)
 

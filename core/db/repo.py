@@ -16,7 +16,9 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from .engine import get_engine
 from .schema import (
     agent_reports,
+    coaching_reports,
     financials,
+    imported_orders,
     macro_views,
     performance_snapshots,
     price_ohlcv,
@@ -235,6 +237,31 @@ def list_candidates(session_id: int) -> list[dict]:
         .select_from(j)
         .where(screening_candidates.c.session_id == session_id)
         .order_by(securities.c.code)
+    )
+    with eng.connect() as conn:
+        rows = conn.execute(q).fetchall()
+    return _rows_to_dicts(rows)
+
+
+def list_all_candidates() -> list[dict]:
+    """Every candidate across all sessions, joined with session + security info.
+    Powers cross-session duplicate detection and the sector timeline."""
+    eng = get_engine()
+    j = screening_candidates.join(
+        securities, screening_candidates.c.security_id == securities.c.id
+    ).join(screening_sessions, screening_candidates.c.session_id == screening_sessions.c.id)
+    q = (
+        select(
+            screening_candidates.c.id.label("candidate_id"),
+            screening_candidates.c.session_id,
+            screening_candidates.c.security_id,
+            screening_candidates.c.decision,
+            securities.c.code, securities.c.name, securities.c.market, securities.c.sector,
+            screening_sessions.c.label.label("session_label"),
+            screening_sessions.c.screening_date,
+        )
+        .select_from(j)
+        .order_by(screening_candidates.c.session_id)
     )
     with eng.connect() as conn:
         rows = conn.execute(q).fetchall()
@@ -596,6 +623,50 @@ def close_trade(
         )
 
 
+_TRADE_UPDATABLE = {
+    "entry_date", "entry_price", "qty", "thesis", "stop_price", "target_price",
+    "exit_date", "exit_price", "status", "realized_pct", "session_id",
+}
+
+
+def update_trade(trade_id: int, **fields) -> None:
+    """Update arbitrary trade columns (whitelisted). No-op if nothing valid."""
+    vals = {k: v for k, v in fields.items() if k in _TRADE_UPDATABLE}
+    if not vals:
+        return
+    eng = get_engine()
+    with eng.begin() as conn:
+        conn.execute(update(trades).where(trades.c.id == trade_id).values(**vals))
+
+
+def delete_trade(trade_id: int) -> None:
+    eng = get_engine()
+    with eng.begin() as conn:
+        conn.execute(delete(trades).where(trades.c.id == trade_id))
+
+
+def is_order_imported(source: str, order_id: str) -> bool:
+    """True if this external order was already synced (dedup for re-runs)."""
+    eng = get_engine()
+    with eng.connect() as conn:
+        row = conn.execute(
+            select(imported_orders.c.order_id).where(
+                (imported_orders.c.source == source)
+                & (imported_orders.c.order_id == str(order_id))
+            )
+        ).first()
+    return row is not None
+
+
+def mark_order_imported(source: str, order_id: str, trade_id: int | None) -> None:
+    eng = get_engine()
+    stmt = sqlite_insert(imported_orders).values(
+        source=source, order_id=str(order_id), trade_id=trade_id, imported_at=now_iso(),
+    ).on_conflict_do_nothing(index_elements=["source", "order_id"])
+    with eng.begin() as conn:
+        conn.execute(stmt)
+
+
 def get_trade(trade_id: int) -> Optional[dict]:
     eng = get_engine()
     with eng.connect() as conn:
@@ -728,6 +799,30 @@ def add_principle(text: str, category: str = "entry", sort_order: int = 0) -> in
             )
         )
         return int(res.inserted_primary_key[0])
+
+
+def add_coaching_report(persona: str, model: str | None, report_md: str,
+                        n_trades: int | None) -> int:
+    eng = get_engine()
+    with eng.begin() as conn:
+        res = conn.execute(
+            sqlite_insert(coaching_reports).values(
+                persona=persona, model=model, report_md=report_md,
+                n_trades=n_trades, created_at=now_iso(),
+            )
+        )
+        return int(res.inserted_primary_key[0])
+
+
+def list_coaching_reports(persona: str | None = None) -> list[dict]:
+    eng = get_engine()
+    q = select(coaching_reports)
+    if persona:
+        q = q.where(coaching_reports.c.persona == persona)
+    q = q.order_by(coaching_reports.c.id.desc())
+    with eng.connect() as conn:
+        rows = conn.execute(q).fetchall()
+    return _rows_to_dicts(rows)
 
 
 def list_principles(active_only: bool = False) -> list[dict]:

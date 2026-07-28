@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pandas as pd
 import streamlit as st
 
 import config
-from core import analysis, fundamentals
+from core import analysis, fundamentals, growth
 from core.db import engine, repo
 from core.uiutil import DECISION_LABEL, session_selector
 
@@ -28,6 +29,51 @@ if not candidates:
 # 선택/관찰 종목을 위로 정렬해 분석 우선순위를 노출
 order = {"selected": 0, "watch": 1, "undecided": 2, "passed": 3}
 candidates = sorted(candidates, key=lambda c: order.get(c["decision"], 9))
+
+# =============================================================================
+# 📊 연속 성장 종목 모으기 (전체 후보 필터)
+# =============================================================================
+with st.expander("📊 연속 성장 종목 모으기 — 매출·영업이익 연속 상승 필터"):
+    fc1, fc2, fc3 = st.columns(3)
+    f_basis = "YoY" if fc1.radio("기준", ["QoQ(직전분기)", "YoY(전년동기)"],
+                                 key="filt_basis").startswith("YoY") else "QoQ"
+    f_metric = fc2.radio("지표", ["매출", "영업이익", "둘 다"], key="filt_metric")
+    f_min = 3 if fc3.radio("최소 연속", ["2분기 이상", "3분기 이상"], key="filt_min").startswith("3") else 2
+    st.caption("전체 후보의 연속 상승을 계산하려면 먼저 재무를 수집해야 합니다 "
+               "(한국 종목은 OpenDART 키 필요).")
+    if st.button("🔎 재무 일괄 수집 (연속 계산용)"):
+        _cands = repo.list_candidates(session["id"])
+        _prog = st.progress(0.0, text="재무 수집 시작…")
+        _got = 0
+        for _i, _c in enumerate(_cands):
+            try:
+                if fundamentals.get_financials(_c["security_id"], _c["code"]).get("available"):
+                    _got += 1
+            except Exception:  # noqa: BLE001
+                pass
+            _prog.progress((_i + 1) / max(len(_cands), 1),
+                           text=f"재무 {_i + 1}/{len(_cands)} · {_c['code']}")
+        _prog.progress(1.0, text="완료")
+        st.success(f"재무 수집: {_got}/{len(_cands)} 종목")
+        st.cache_data.clear()
+
+    _key = {"매출": "rev", "영업이익": "op", "둘 다": "both"}[f_metric]
+    _colname = {"rev": "매출연속", "op": "영업이익연속", "both": "둘다연속"}[_key]
+    _rows = growth.session_streaks(session["id"], f_basis)
+    _matched = [r for r in _rows if r[_key] >= f_min]
+    st.caption(f"조건 충족 **{len(_matched)}종목** (기준 {f_basis} · {f_metric} {f_min}분기 이상 연속). "
+               f"재무 보유 {len(_rows)}종목.")
+    if _matched:
+        _df = pd.DataFrame([
+            {"코드": r["code"], "종목": r["name"], "시장": r["market"],
+             "매출연속": r["rev"], "영업이익연속": r["op"], "둘다연속": r["both"]}
+            for r in _matched
+        ]).sort_values(_colname, ascending=False)
+        _styler = _df.style.apply(
+            lambda row: [growth.shade_css(row[_colname])] * len(row), axis=1
+        )
+        st.dataframe(_styler, use_container_width=True, hide_index=True)
+
 labels = [f'{c["code"]} · {c["name"]} [{DECISION_LABEL[c["decision"]]}]' for c in candidates]
 sel = st.selectbox("종목", range(len(candidates)), format_func=lambda i: labels[i])
 cand = candidates[sel]
@@ -58,24 +104,49 @@ if not fin["available"]:
     else:
         st.info("재무 데이터를 가져오지 못했습니다. (제공 한계 또는 네트워크) 잠시 후 새로고침해 보세요.")
 else:
+    d_basis = "YoY" if st.radio(
+        "연속 상승 기준", ["QoQ(직전분기)", "YoY(전년동기)"], horizontal=True,
+        key="detail_basis", help="분기 표의 성장%·연속 색상 기준. 연속 2분기=연한 초록, 3분기+=진한 초록",
+    ).startswith("YoY") else "QoQ"
+
     for ptype, title in (("annual", "연도별"), ("quarter", "분기별")):
         sub = fin[ptype]
         if sub is None or sub.empty:
             continue
+        sub = sub.sort_values("period_end")
+        lag = growth.lag_for(ptype, d_basis)
+        rev = growth._col_list(sub["revenue"])
+        op = growth._col_list(sub["operating_profit"])
+        rev_rs = growth.running_streaks(rev, lag)
+        op_rs = growth.running_streaks(op, lag)
+
         st.markdown(f"#### {title} 매출 · 영업이익")
-        chart_df = sub.set_index("period_end")[["revenue", "operating_profit"]]
-        st.bar_chart(chart_df)
-        show = sub[["period_end", "revenue", "operating_profit", "operating_margin",
-                    "revenue_growth", "profit_growth"]].rename(
-            columns={
-                "period_end": "기간", "revenue": "매출액", "operating_profit": "영업이익",
-                "operating_margin": "영업이익률%", "revenue_growth": "매출성장%",
-                "profit_growth": "이익성장%",
-            }
-        )
-        st.dataframe(show, use_container_width=True, hide_index=True)
+        st.bar_chart(sub.set_index("period_end")[["revenue", "operating_profit"]])
+
+        show = pd.DataFrame({
+            "기간": sub["period_end"].values,
+            "매출액": sub["revenue"].values,
+            "영업이익": sub["operating_profit"].values,
+            "영업이익률%": sub["operating_margin"].values,
+            "매출성장%": (sub["revenue"].pct_change(lag) * 100).values,
+            "이익성장%": (sub["operating_profit"].pct_change(lag) * 100).values,
+        })
+
+        def _style(_df, _rev_rs=rev_rs, _op_rs=op_rs):
+            css = pd.DataFrame("", index=_df.index, columns=_df.columns)
+            css["매출성장%"] = [growth.shade_css(x) for x in _rev_rs]
+            css["이익성장%"] = [growth.shade_css(x) for x in _op_rs]
+            return css
+
+        styler = show.style.apply(_style, axis=None).format({
+            "매출액": "{:,.0f}", "영업이익": "{:,.0f}", "영업이익률%": "{:+.1f}",
+            "매출성장%": "{:+.1f}", "이익성장%": "{:+.1f}",
+        }, na_rep="—")
+        st.dataframe(styler, use_container_width=True, hide_index=True)
+
     src = fin.get("source")
-    st.caption(f"출처: {src or '캐시'}  ·  단위: 보고 통화(원/달러) 원본 금액")
+    st.caption(f"출처: {src or '캐시'}  ·  단위: 보고 통화(원/달러) 원본 금액  ·  "
+               "성장% 셀: 🟩 연속 2분기, 🟢 3분기+ 상승")
 
 # --- 정성 메모 ---------------------------------------------------------------
 st.divider()

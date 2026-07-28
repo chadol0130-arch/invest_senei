@@ -53,6 +53,32 @@ DECISIONS = ("undecided", "selected", "passed", "watch")
 OPENDART_API_KEY = os.getenv("OPENDART_API_KEY", "").strip()
 HAS_DART_KEY = bool(OPENDART_API_KEY)
 
+# --- Toss Securities Open API (읽기 전용 계좌 동기화) -------------------------
+# Keys are read at call time (not cached) so saving them from the in-app
+# settings UI takes effect without restarting the process. See core/brokers/toss.py.
+TOSS_BASE_URL = os.getenv("TOSS_BASE_URL", "https://openapi.tossinvest.com").rstrip("/")
+
+
+def toss_credentials() -> tuple[str, str]:
+    """Live ``(app_key, app_secret)`` from the environment/.env."""
+    return os.getenv("TOSS_APP_KEY", "").strip(), os.getenv("TOSS_APP_SECRET", "").strip()
+
+
+def has_toss_keys() -> bool:
+    key, secret = toss_credentials()
+    return bool(key and secret)
+
+
+def trading_accounts() -> tuple[float, float]:
+    """Live (KRW account size, USD account size) for position-sizing analysis.
+    0 means 'not provided'. Read at call time so in-app edits take effect."""
+    def _f(name: str) -> float:
+        try:
+            return float(os.getenv(name, "0") or 0)
+        except ValueError:
+            return 0.0
+    return _f("TRADING_ACCOUNT_KRW"), _f("TRADING_ACCOUNT_USD")
+
 # --- optional LLM lesson summary (future hook) -------------------------------
 ENABLE_LLM_SUMMARY = os.getenv("ENABLE_LLM_SUMMARY", "false").lower() == "true"
 
