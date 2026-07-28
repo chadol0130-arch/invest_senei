@@ -67,9 +67,14 @@ def add_trade(
 def update_trade(trade_id: int, **fields) -> None:
     """Update a trade's fields, re-deriving status + realized % from the merged
     entry/exit prices (setting a valid exit closes it; clearing it reopens)."""
+    fields = dict(fields)
+    # entry_date/entry_price are NOT NULL — a cleared/zero cell from the
+    # journal editor must keep the stored value, never write NULL (crash).
+    for k in ("entry_date", "entry_price"):
+        if fields.get(k) in (None, ""):
+            fields.pop(k, None)
     merged = {**(repo.get_trade(trade_id) or {}), **fields}
     entry_price, exit_price = merged.get("entry_price"), merged.get("exit_price")
-    fields = dict(fields)
     if exit_price:
         fields["status"] = "closed"
         fields["realized_pct"] = recompute_realized(entry_price, exit_price)

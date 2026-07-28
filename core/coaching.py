@@ -19,6 +19,8 @@ from core import agents, learning
 from core.db import repo
 
 COACH_MAX_TOKENS = 8000  # coaching reports are long; API path needs a big budget
+COACH_TIMEOUT_S = 600    # CLI path can take minutes for a long journal — don't
+                         # cut it off at the default agent timeout (180 s)
 
 
 # =============================================================================
@@ -289,7 +291,8 @@ def run_coach(persona_key: str, context: str, extra: str = "", provider: str | N
         raise RuntimeError("LLM이 연결되지 않았습니다. ANTHROPIC_API_KEY 또는 로컬 claude CLI가 필요합니다.")
     user = context + (("\n\n---\n" + extra) if extra else "") + \
         "\n\n---\n위 데이터를 근거로 지정된 형식의 코칭 보고서를 작성하라."
-    return agents._call_llm(coach.system, user, provider, max_tokens=COACH_MAX_TOKENS).strip()
+    return agents._call_llm(coach.system, user, provider, max_tokens=COACH_MAX_TOKENS,
+                            timeout_s=COACH_TIMEOUT_S).strip()
 
 
 _PRINCIPLE_RE = re.compile(r"^[-*]\s*\[\s*([A-Za-z가-힣]+)\s*\]\s*(.+?)\s*$")

@@ -11,7 +11,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 from enum import Enum
-from functools import lru_cache
 
 _KR_CODE_RE = re.compile(r"^\d{1,6}$")
 # Kiwoom HTS exports Korean codes with a type/market prefix: A005930 (stock),
@@ -78,12 +77,40 @@ def normalize(raw: str) -> TickerInfo:
                       fdr_symbol=code, yf_symbol=yf)
 
 
-@lru_cache(maxsize=1)
+# Listing fetches are memoised manually (not lru_cache) so that FAILURES are
+# also remembered: lru_cache does not cache exceptions, and without negative
+# caching an offline session re-attempts the slow network call for every
+# single Korean ticker, freezing the UI.
+_LISTING_TTL_FAIL = 600.0  # retry a failed listing fetch after 10 minutes
+_listing_cache: dict[str, tuple[object, float]] = {}
+
+
+def _cached_listing(name: str):
+    """Return the FDR listing ``name`` (or None on failure, cached briefly)."""
+    import time
+
+    hit = _listing_cache.get(name)
+    if hit is not None:
+        value, ts = hit
+        if value is not None or (time.monotonic() - ts) < _LISTING_TTL_FAIL:
+            return value
+    value = None
+    try:
+        import FinanceDataReader as fdr  # imported lazily so tests stay offline
+
+        value = fdr.StockListing(name)
+    except Exception:
+        value = None
+    _listing_cache[name] = (value, time.monotonic())
+    return value
+
+
 def _krx_listing():
     """KRX listing (code -> market segment). Cached; touches the network once."""
-    import FinanceDataReader as fdr  # imported lazily so tests stay offline
-
-    return fdr.StockListing("KRX")
+    listing = _cached_listing("KRX")
+    if listing is None:
+        raise RuntimeError("KRX listing unavailable")
+    return listing
 
 
 def refine_kr_yf_symbol(info: TickerInfo) -> TickerInfo:
@@ -122,12 +149,12 @@ def lookup_kr_name(code: str) -> str | None:
     return None
 
 
-@lru_cache(maxsize=1)
 def _krx_desc_listing():
     """KRX descriptive listing (has Sector/Industry columns). Cached, network-once."""
-    import FinanceDataReader as fdr
-
-    return fdr.StockListing("KRX-DESC")
+    listing = _cached_listing("KRX-DESC")
+    if listing is None:
+        raise RuntimeError("KRX-DESC listing unavailable")
+    return listing
 
 
 def lookup_kr_sector(code: str) -> str | None:
