@@ -13,8 +13,8 @@ py -m pytest                            # 단위테스트 (네트워크 불필�
 
 ## 구조 지도
 - `config.py` — 경로·캐시·이동평균 윈도우·추세템플릿 파라미터·에이전트(LLM) 설정. 상수 조정은 여기부터.
-- `core/tickers.py` — 티커 정규화(한국 6자리/미국 심볼, `'BDL` 어퍼스트로피 제거, `.KS/.KQ`)
-- `core/ingest.py` — CSV 파싱(간단 형식 + 증권사 HTS 내보내기: CP949, `Version=1.0` 프리앰블) → 세션 생성 → 가격 수집. **"CSV가 안 읽혀요" 문제는 여기.**
+- `core/tickers.py` — 티커 정규화(한국 6자리/미국 심볼, `'BDL` 어퍼스트로피 제거, 키움 `A005930`·`KP/KQ` 접두어, `.KS/.KQ`)
+- `core/ingest.py` — CSV 파싱(간단 형식 + 증권사 HTS 내보내기: CP949, `Version=1.0` 프리앰블, `업종` 컬럼 → securities.sector 저장) → 세션 생성 → 가격 수집. **"CSV가 안 읽혀요" 문제는 여기.**
 - `core/providers/` — 가격(FinanceDataReader→yfinance 폴백), 재무(미국 yfinance / 한국 OpenDART 키 필요)
 - `core/prices.py` — OHLCV 캐시(누락 구간만 증분 수집), 주봉/월봉 리샘플
 - `core/charts.py` — plotly 캔들차트 + **Minervini 추세템플릿 8조건** (조건 수정 시 config.py의 TT_* 상수도 확인)
