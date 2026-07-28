@@ -74,8 +74,9 @@ def test_extract_suggested_principles():
 def test_run_coach_uses_llm(monkeypatch, fresh_db):
     captured = {}
 
-    def fake_call(system, user, provider, max_tokens=2048):
+    def fake_call(system, user, provider, max_tokens=2048, timeout_s=None):
         captured["max_tokens"] = max_tokens
+        captured["timeout_s"] = timeout_s
         captured["system"] = system
         return "## 총평\n- 코칭 결과"
 
@@ -85,6 +86,7 @@ def test_run_coach_uses_llm(monkeypatch, fresh_db):
     out = coaching.run_coach("minervini", "컨텍스트 본문")
     assert out == "## 총평\n- 코칭 결과"
     assert captured["max_tokens"] == coaching.COACH_MAX_TOKENS
+    assert captured["timeout_s"] == coaching.COACH_TIMEOUT_S
     assert "미너비니" in captured["system"]
 
 

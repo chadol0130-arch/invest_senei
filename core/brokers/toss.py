@@ -85,7 +85,10 @@ class TossClient:
             raise TossError(f"토큰 요청 실패(네트워크): {e}") from e
         if resp.status_code != 200:
             raise TossError(f"토큰 발급 실패 ({resp.status_code}) — {_error_detail(resp)}")
-        body = resp.json()
+        try:
+            body = resp.json()
+        except ValueError as e:
+            raise TossError(f"토큰 응답이 JSON이 아닙니다: {resp.text[:200]}") from e
         self._token = body.get("access_token")
         self._token_exp = time.monotonic() + float(body.get("expires_in", 3000) or 3000)
         if not self._token:
@@ -103,13 +106,20 @@ class TossClient:
         except requests.RequestException as e:
             raise TossError(f"요청 실패(네트워크): {e}") from e
         if resp.status_code == 429 and _retries > 0:
-            time.sleep(min(float(resp.headers.get("Retry-After", 1) or 1), 5))
+            try:  # Retry-After may legally be an HTTP-date, not a number
+                delay = float(resp.headers.get("Retry-After", 1) or 1)
+            except (TypeError, ValueError):
+                delay = 1.0
+            time.sleep(min(delay, 5))
             return self._get(path, account_seq, params, _retries - 1)
         if resp.status_code == 401:
             raise TossError(f"인증 실패(401) — {_error_detail(resp)}")
         if resp.status_code != 200:
             raise TossError(f"API 오류 ({resp.status_code}) {path}: {_error_detail(resp)}")
-        data = resp.json()
+        try:
+            data = resp.json()
+        except ValueError as e:
+            raise TossError(f"응답이 JSON이 아닙니다 ({path}): {resp.text[:200]}") from e
         # Toss wraps every payload in a {"result": ...} envelope — unwrap it.
         if isinstance(data, dict) and "result" in data:
             return data["result"]
@@ -123,8 +133,10 @@ class TossClient:
 
     def get_holdings(self, account_seq) -> dict:
         data = self._get("/api/v1/holdings", account_seq=account_seq)
-        items = [normalize_holding(it) for it in (data.get("items") or [])]
-        return {"overview": data, "items": items}
+        # result may be a dict with "items" or (defensively) a bare list
+        raw = data.get("items") if isinstance(data, dict) else data
+        items = [normalize_holding(it) for it in (raw or []) if isinstance(it, dict)]
+        return {"overview": data if isinstance(data, dict) else {}, "items": items}
 
     def iter_closed_orders(self, account_seq, date_from=None, date_to=None,
                            page_limit: int = 100, max_pages: int = 50) -> Iterator[dict]:
@@ -138,9 +150,11 @@ class TossClient:
             if cursor:
                 params["cursor"] = cursor
             data = self._get("/api/v1/orders", account_seq=account_seq, params=params)
-            for order in (data.get("orders") or []):
-                yield order
-            if not data.get("hasNext"):
+            raw = data.get("orders") if isinstance(data, dict) else data
+            for order in (raw or []):
+                if isinstance(order, dict):
+                    yield order
+            if not isinstance(data, dict) or not data.get("hasNext"):
                 break
             cursor = data.get("nextCursor")
             if not cursor:
@@ -187,8 +201,15 @@ def order_to_row(order: dict) -> Optional[dict]:
     if not side:
         return None
     when = ex.get("filledAt") or order.get("orderedAt") or ""
+    # Tolerate id-field renames the same way account ids are tolerated —
+    # an empty id would silently defeat the imported_orders dedup ledger.
+    order_id = next(
+        (str(order[k]) for k in ("orderId", "order_id", "orderNo", "order_no", "id")
+         if order.get(k) not in (None, "")),
+        "",
+    )
     return {
-        "order_id": str(order.get("orderId", "")),
+        "order_id": order_id,
         "date": str(when)[:10],
         "code": str(order.get("symbol", "")).strip(),
         "side": side, "qty": qty, "price": price,

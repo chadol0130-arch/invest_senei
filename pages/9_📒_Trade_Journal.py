@@ -104,37 +104,59 @@ edited = st.data_editor(
 )
 
 if st.button("💾 저장", type="primary"):
-    orig_ids = {int(i) for i in original["id"].dropna()}
-    seen, inserted, updated = set(), 0, 0
+    # --- 저장 전 검증: 문제가 하나라도 있으면 아무것도 쓰지 않는다 -----------
+    problems = []
     for _, row in edited.iterrows():
         rid = row.get("id")
-        code, entry_price = _s(row.get("코드")), _num(row.get("매수가"))
-        if pd.isna(rid) or _s(rid) == "":  # new row
-            if not code or not entry_price:
-                continue  # incomplete new row — skip silently
-            trades.add_trade(
-                code, _s(row.get("종목")) or None,
-                entry_date=_s(row.get("매수일")) or dt.date.today().isoformat(),
-                entry_price=entry_price, qty=_num(row.get("수량")),
-                thesis=_s(row.get("논거")),
-                stop_price=_num(row.get("손절가")), target_price=_num(row.get("목표가")),
-                exit_date=_s(row.get("매도일")) or None, exit_price=_num(row.get("매도가")),
-            )
-            inserted += 1
-        else:
-            rid = int(rid)
-            seen.add(rid)
-            trades.update_trade(
-                rid, entry_date=_s(row.get("매수일")) or None, entry_price=entry_price,
-                qty=_num(row.get("수량")), stop_price=_num(row.get("손절가")),
-                target_price=_num(row.get("목표가")), exit_date=_s(row.get("매도일")) or None,
-                exit_price=_num(row.get("매도가")), thesis=_s(row.get("논거")),
-            )
-            updated += 1
-    deleted = 0
-    for rid in orig_ids - seen:
-        trades.delete_trade(rid)
-        deleted += 1
+        if pd.isna(rid) or _s(rid) == "":
+            continue  # new rows are validated separately below
+        label = f'#{int(rid)} {_s(row.get("코드")) or "?"}'
+        if _num(row.get("매수가")) is None:
+            problems.append(f"{label}: 매수가는 비우거나 0으로 둘 수 없습니다")
+        if not _s(row.get("매수일")):
+            problems.append(f"{label}: 매수일은 비울 수 없습니다")
+
+    if problems:
+        st.error("**저장 취소** — 아래 셀을 고친 뒤 다시 저장하세요 (아무것도 변경되지 않았습니다):\n\n"
+                 + "\n".join(f"- {p}" for p in problems))
+        st.stop()
+
+    orig_ids = {int(i) for i in original["id"].dropna()}
+    seen, inserted, updated = set(), 0, 0
+    try:
+        for _, row in edited.iterrows():
+            rid = row.get("id")
+            code, entry_price = _s(row.get("코드")), _num(row.get("매수가"))
+            if pd.isna(rid) or _s(rid) == "":  # new row
+                if not code or not entry_price:
+                    continue  # incomplete new row — skip silently
+                trades.add_trade(
+                    code, _s(row.get("종목")) or None,
+                    entry_date=_s(row.get("매수일")) or dt.date.today().isoformat(),
+                    entry_price=entry_price, qty=_num(row.get("수량")),
+                    thesis=_s(row.get("논거")),
+                    stop_price=_num(row.get("손절가")), target_price=_num(row.get("목표가")),
+                    exit_date=_s(row.get("매도일")) or None, exit_price=_num(row.get("매도가")),
+                )
+                inserted += 1
+            else:
+                rid = int(rid)
+                seen.add(rid)
+                trades.update_trade(
+                    rid, entry_date=_s(row.get("매수일")) or None, entry_price=entry_price,
+                    qty=_num(row.get("수량")), stop_price=_num(row.get("손절가")),
+                    target_price=_num(row.get("목표가")), exit_date=_s(row.get("매도일")) or None,
+                    exit_price=_num(row.get("매도가")), thesis=_s(row.get("논거")),
+                )
+                updated += 1
+        deleted = 0
+        for rid in orig_ids - seen:
+            trades.delete_trade(rid)
+            deleted += 1
+    except Exception as e:  # noqa: BLE001 — show a friendly error, not a traceback
+        st.error(f"저장 중 오류가 났습니다 (일부만 반영되었을 수 있음): {e}\n\n"
+                 "표를 새로고침해 현재 상태를 확인한 뒤 다시 저장하세요.")
+        st.stop()
     st.toast(f"저장됨 — 추가 {inserted} · 수정 {updated} · 삭제 {deleted}", icon="💾")
     st.rerun()
 

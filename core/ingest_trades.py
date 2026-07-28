@@ -146,6 +146,9 @@ def parse_trades_file(file, filename: str = "") -> list[TradeRow]:
 
 
 # --- import ------------------------------------------------------------------
+_FILE_SOURCE = "file"
+
+
 def _earliest_open_for_code(code: str) -> Optional[dict]:
     opens = [t for t in repo.list_trades(status="open") if t["code"] == code]
     if not opens:
@@ -153,13 +156,28 @@ def _earliest_open_for_code(code: str) -> Optional[dict]:
     return min(opens, key=lambda t: (t["entry_date"] or "", t["trade_id"]))
 
 
+def _row_key(r: TradeRow, seen) -> str:
+    """Content-derived dedup key. Identical fills within one file get distinct
+    occurrence suffixes (#1, #2…), while re-importing the same file — or a
+    cumulative statement containing the same rows — is skipped."""
+    base = f"{r.date}|{r.code}|{r.side}|{r.qty}|{r.price}"
+    seen[base] += 1
+    return f"{base}#{seen[base]}"
+
+
 def import_trades(rows, progress_cb: ProgressCb = None) -> list[dict]:
     """Apply parsed rows: buys open trades, sells FIFO-close the earliest open.
 
     Quantity is not split — a sell closes the whole earliest open lot for that
-    security (MVP). Returns a per-row status list for the UI.
+    security (MVP). Idempotent: every applied row is recorded in
+    ``imported_orders`` (source="file"), so re-importing the same file (or an
+    overlapping cumulative export) never duplicates trades. Returns a per-row
+    status list for the UI.
     """
+    from collections import Counter
+
     rows = list(rows)
+    seen: Counter = Counter()
     results: list[dict] = []
     total = len(rows)
     for i, r in enumerate(rows):
@@ -167,20 +185,32 @@ def import_trades(rows, progress_cb: ProgressCb = None) -> list[dict]:
         try:
             if r.price is None or not r.date:
                 status = "건너뜀 (날짜/단가 없음)"
-            elif r.side == "buy":
-                trades_svc.add_trade(
-                    r.code, r.name, entry_date=r.date, entry_price=r.price,
-                    qty=r.qty, thesis="[파일 가져오기]",
-                )
-                status = "매수 기록"
-            elif r.side == "sell":
-                open_t = _earliest_open_for_code(r.code)
-                if open_t is None:
-                    status = "매도 매칭 실패 (open 포지션 없음)"
-                else:
-                    realized = trades_svc.recompute_realized(open_t["entry_price"], r.price)
-                    repo.close_trade(open_t["trade_id"], r.date, r.price, realized)
-                    status = f"매도 청산 ({realized:+.1f}%)" if realized is not None else "매도 청산"
+            else:
+                key = _row_key(r, seen)
+                if repo.is_order_imported(_FILE_SOURCE, key):
+                    status = "이미 반영됨 (건너뜀)"
+                elif r.side == "buy":
+                    tid = trades_svc.add_trade(
+                        r.code, r.name, entry_date=r.date, entry_price=r.price,
+                        qty=r.qty, thesis="[파일 가져오기]",
+                    )
+                    try:
+                        repo.mark_order_imported(_FILE_SOURCE, key, tid)
+                    except Exception:
+                        repo.delete_trade(tid)  # never leave an unmarked insert
+                        raise
+                    status = "매수 기록"
+                elif r.side == "sell":
+                    open_t = _earliest_open_for_code(r.code)
+                    if open_t is None:
+                        # Not marked: once the matching buy is imported later,
+                        # re-importing this file will apply the sell.
+                        status = "매도 매칭 실패 (open 포지션 없음)"
+                    else:
+                        realized = trades_svc.recompute_realized(open_t["entry_price"], r.price)
+                        repo.close_trade(open_t["trade_id"], r.date, r.price, realized)
+                        repo.mark_order_imported(_FILE_SOURCE, key, open_t["trade_id"])
+                        status = f"매도 청산 ({realized:+.1f}%)" if realized is not None else "매도 청산"
         except Exception as e:  # noqa: BLE001 - record and continue
             status = f"error: {type(e).__name__}: {e}"
         results.append({"date": r.date, "code": r.code, "side": r.side, "status": status})

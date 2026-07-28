@@ -234,7 +234,8 @@ def _call_api(system: str, user: str, max_tokens: int = 2048) -> str:
     return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
 
 
-def _call_cli(system: str, user: str, max_tokens: int = 2048) -> str:
+def _call_cli(system: str, user: str, max_tokens: int = 2048,
+              timeout_s: float | None = None) -> str:
     # The CLI manages its own output budget; max_tokens is accepted for a
     # uniform signature but not passed through.
     exe = shutil.which("claude")
@@ -249,18 +250,20 @@ def _call_cli(system: str, user: str, max_tokens: int = 2048) -> str:
     prompt = f"{system.strip()}\n\n---\n\n{user.strip()}"
     res = subprocess.run(
         cmd, input=prompt, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=config.AGENT_TIMEOUT_SECONDS,
+        encoding="utf-8", errors="replace",
+        timeout=timeout_s or config.AGENT_TIMEOUT_SECONDS,
     )
     if res.returncode != 0:
         raise RuntimeError(f"claude CLI 실패: {(res.stderr or '').strip()[:300]}")
     return res.stdout.strip()
 
 
-def _call_llm(system: str, user: str, provider: str, max_tokens: int = 2048) -> str:
+def _call_llm(system: str, user: str, provider: str, max_tokens: int = 2048,
+              timeout_s: float | None = None) -> str:
     if provider == "api":
         return _call_api(system, user, max_tokens)
     if provider == "cli":
-        return _call_cli(system, user, max_tokens)
+        return _call_cli(system, user, max_tokens, timeout_s=timeout_s)
     raise RuntimeError("사용 가능한 LLM 프로바이더가 없습니다.")
 
 
