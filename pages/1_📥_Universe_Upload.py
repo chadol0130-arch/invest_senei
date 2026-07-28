@@ -37,7 +37,7 @@ if uploaded is not None:
         else:
             st.success(f"{len(rows)}개 종목 인식됨")
             st.dataframe(
-                pd.DataFrame(rows, columns=["ticker", "name"]),
+                pd.DataFrame(rows, columns=["ticker", "name", "업종"]),
                 use_container_width=True, height=240,
             )
     except Exception as e:  # noqa: BLE001
@@ -59,7 +59,7 @@ if st.button("🚀 수집 시작 (Ingest & Fetch)", type="primary", disabled=dis
 
     ok = sum(1 for r in results if r["status"] == "ok")
     st.success(f"세션 #{session_id} 생성 · 가격 수집 성공 {ok}/{len(results)}")
-    res_df = pd.DataFrame(results)[["code", "name", "market", "status"]]
+    res_df = pd.DataFrame(results)[["code", "name", "market", "sector", "status"]]
     st.dataframe(res_df, use_container_width=True)
     if ok < len(results):
         st.warning("일부 종목 수집 실패 — 티커 형식을 확인하거나 네트워크/시장을 점검하세요.")

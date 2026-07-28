@@ -14,6 +14,9 @@ from enum import Enum
 from functools import lru_cache
 
 _KR_CODE_RE = re.compile(r"^\d{1,6}$")
+# Kiwoom HTS exports Korean codes with a type/market prefix: A005930 (stock),
+# KP005930 / KQ035720 (full code with exchange). Strip these before detection.
+_KR_PREFIXED_RE = re.compile(r"^(?:A|KP|KQ)(\d{6})$", re.IGNORECASE)
 _KR_SUFFIXES = (".KS", ".KQ")
 
 
@@ -36,7 +39,7 @@ def detect_market(raw: str) -> Market:
     s = str(raw).strip().strip("'\"").strip().upper()
     if s.endswith(_KR_SUFFIXES):
         return Market.KR
-    if _KR_CODE_RE.match(s):
+    if _KR_CODE_RE.match(s) or _KR_PREFIXED_RE.match(s):
         return Market.KR
     return Market.US
 
@@ -51,6 +54,14 @@ def normalize(raw: str) -> TickerInfo:
     if upper.endswith(_KR_SUFFIXES):
         suffix = upper[-3:]
         code = upper[:-3].zfill(6)
+        return TickerInfo(raw=raw, code=code, market=Market.KR,
+                          fdr_symbol=code, yf_symbol=f"{code}{suffix}")
+
+    # Kiwoom-prefixed Korean code (A005930 / KP005930 / KQ035720)
+    m = _KR_PREFIXED_RE.match(upper)
+    if m:
+        code = m.group(1)
+        suffix = ".KQ" if upper.startswith("KQ") else ".KS"
         return TickerInfo(raw=raw, code=code, market=Market.KR,
                           fdr_symbol=code, yf_symbol=f"{code}{suffix}")
 
@@ -108,4 +119,33 @@ def lookup_kr_name(code: str) -> str | None:
             return str(row.iloc[0][name_col])
     except Exception:
         pass
+    return None
+
+
+@lru_cache(maxsize=1)
+def _krx_desc_listing():
+    """KRX descriptive listing (has Sector/Industry columns). Cached, network-once."""
+    import FinanceDataReader as fdr
+
+    return fdr.StockListing("KRX-DESC")
+
+
+def lookup_kr_sector(code: str) -> str | None:
+    """Best-effort sector for a Korean code from KRX listings (None on failure)."""
+    code6 = str(code).zfill(6)
+    for loader in (_krx_listing, _krx_desc_listing):
+        try:
+            listing = loader()
+            sec_col = next((c for c in ("Sector", "Industry") if c in listing.columns), None)
+            if sec_col is None:
+                continue
+            col = next((c for c in ("Code", "Symbol") if c in listing.columns),
+                       listing.columns[0])
+            row = listing[listing[col].astype(str).str.zfill(6) == code6]
+            if not row.empty:
+                val = row.iloc[0][sec_col]
+                if val is not None and str(val).strip() and str(val).lower() != "nan":
+                    return str(val).strip()
+        except Exception:
+            continue
     return None

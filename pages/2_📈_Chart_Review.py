@@ -26,6 +26,17 @@ if not candidates:
     st.warning("이 세션에는 후보 종목이 없습니다.")
     st.stop()
 
+# --- 업종 필터 ----------------------------------------------------------------
+sectors = sorted({c["sector"] for c in candidates if c.get("sector")})
+if sectors:
+    pick = st.sidebar.selectbox("업종 필터", ["(전체)"] + sectors)
+    if pick != "(전체)":
+        filtered = [c for c in candidates if c.get("sector") == pick]
+        if filtered:
+            candidates = filtered
+        else:
+            st.sidebar.caption("해당 업종 종목 없음 — 전체 표시")
+
 
 @st.cache_data(show_spinner="가격 불러오는 중…")
 def load_daily(security_id: int, code: str, day: str):
@@ -43,7 +54,10 @@ st.session_state.setdefault(idx_key, 0)
 st.session_state[idx_key] = min(st.session_state[idx_key], len(candidates) - 1)
 
 labels = [
-    f'{c["code"]} · {c["name"]}  [{DECISION_LABEL[c["decision"]]}]' for c in candidates
+    f'{c["code"]} · {c["name"]}'
+    + (f' ({c["sector"]})' if c.get("sector") else "")
+    + f'  [{DECISION_LABEL[c["decision"]]}]'
+    for c in candidates
 ]
 sel = st.selectbox(
     "종목", range(len(candidates)),

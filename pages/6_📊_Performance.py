@@ -50,6 +50,7 @@ if cf_rows:
                 "코드": r["code"],
                 "종목": r["name"],
                 "시장": r["market"],
+                "업종": r.get("sector") or "",
                 "결정": DECISION_LABEL.get(r["decision"], r["decision"]),
                 "선별가": r.get("price_at_screening"),
                 "현재가": r.get("latest_price"),

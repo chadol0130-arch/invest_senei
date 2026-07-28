@@ -16,10 +16,11 @@ from typing import Callable, Iterable, Optional
 import pandas as pd
 
 from core.db import repo
-from core.tickers import Market, lookup_kr_name, normalize
+from core.tickers import Market, lookup_kr_name, lookup_kr_sector, normalize
 
 _TICKER_HEADERS = ("ticker", "code", "symbol", "종목코드", "코드", "종목", "ticker_code")
 _NAME_HEADERS = ("name", "종목명", "회사명", "company", "이름", "기업명")
+_SECTOR_HEADERS = ("sector", "업종", "섹터", "산업", "industry")
 _HEADER_SCAN_LINES = 10  # HTS exports put junk (Version=...) before the header
 
 ProgressCb = Optional[Callable[[int, int, str, str], None]]
@@ -56,8 +57,8 @@ def _find_header_line(lines: list[str]) -> Optional[int]:
     return None
 
 
-def parse_universe_csv(file) -> list[tuple[str, Optional[str]]]:
-    """Return [(ticker, name|None), ...] from an uploaded CSV or file path."""
+def parse_universe_csv(file) -> list[tuple[str, Optional[str], Optional[str]]]:
+    """Return [(ticker, name|None, sector|None), ...] from a CSV or file path."""
     text = _decode(_read_bytes(file))
     lines = text.splitlines()
     header_idx = _find_header_line(lines)
@@ -69,6 +70,7 @@ def parse_universe_csv(file) -> list[tuple[str, Optional[str]]]:
         lower = {str(c).strip().lower(): c for c in df.columns}
         tcol = next((lower[h] for h in _TICKER_HEADERS if h in lower), None)
         ncol = next((lower[h] for h in _NAME_HEADERS if h in lower), None)
+        scol = next((lower[h] for h in _SECTOR_HEADERS if h in lower), None)
     else:
         # No recognised header — treat the file as headerless positional data,
         # skipping any preamble lines that hold no comma-separated fields.
@@ -76,20 +78,22 @@ def parse_universe_csv(file) -> list[tuple[str, Optional[str]]]:
         df = pd.read_csv(io.StringIO("\n".join(body)), dtype=str, header=None).fillna("")
         tcol = df.columns[0]
         ncol = df.columns[1] if df.shape[1] > 1 else None
+        scol = None
 
-    out: list[tuple[str, Optional[str]]] = []
+    out: list[tuple[str, Optional[str], Optional[str]]] = []
     for _, row in df.iterrows():
         ticker = _clean_cell(row[tcol])
         # skip blanks, stray header repeats and preamble junk like "Version=1.0"
         if not ticker or "=" in ticker or ticker.lower() in _TICKER_HEADERS:
             continue
         name = _clean_cell(row[ncol]) if ncol is not None else ""
-        out.append((ticker, name or None))
+        sector = _clean_cell(row[scol]) if scol is not None else ""
+        out.append((ticker, name or None, sector or None))
     return out
 
 
 def ingest_universe(
-    rows: Iterable[tuple[str, Optional[str]]],
+    rows: Iterable[tuple],
     label: str,
     screening_date: str,
     source_csv: Optional[str] = None,
@@ -97,10 +101,12 @@ def ingest_universe(
 ) -> tuple[int, list[dict]]:
     """Create a screening session and fetch prices for every ticker.
 
+    ``rows`` may be ``(ticker, name)`` or ``(ticker, name, sector)`` tuples.
     Returns ``(session_id, results)`` where each result records the per-ticker
     fetch status (so the UI can report partial failures without crashing).
     """
-    rows = list(rows)
+    rows = [(r[0], r[1] if len(r) > 1 else None, r[2] if len(r) > 2 else None)
+            for r in rows]
     session_id = repo.create_session(label, screening_date, source_csv)
     results: list[dict] = []
     total = len(rows)
@@ -108,14 +114,17 @@ def ingest_universe(
     # Import here so the price chain (FDR/yfinance) loads only when ingesting.
     from core import prices
 
-    for i, (raw, name) in enumerate(rows):
+    for i, (raw, name, sector) in enumerate(rows):
         t = normalize(raw)
         display_name = name
         if not display_name and t.market is Market.KR:
             display_name = lookup_kr_name(t.code)
         display_name = display_name or t.code
+        if not sector and t.market is Market.KR:
+            sector = lookup_kr_sector(t.code)  # best-effort, None on failure
 
-        sid = repo.upsert_security(t.code, display_name, t.market.value, t.yf_symbol)
+        sid = repo.upsert_security(t.code, display_name, t.market.value,
+                                   t.yf_symbol, sector)
         cid = repo.add_candidate(session_id, sid)
 
         status = "ok"
@@ -130,7 +139,7 @@ def ingest_universe(
             status = f"error: {type(e).__name__}: {e}"
 
         results.append({"code": t.code, "name": display_name, "market": t.market.value,
-                        "candidate_id": cid, "status": status})
+                        "sector": sector, "candidate_id": cid, "status": status})
         if progress_cb:
             progress_cb(i + 1, total, t.code, status)
 
